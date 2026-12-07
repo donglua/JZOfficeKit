@@ -1,5 +1,25 @@
 # 更新日志
 
+## 0.20.0
+
+发布页面：[v0.20.0 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.20.0)。
+
+本版本在鸿蒙端同步接入 PPTX 表格边框与样式级联、表格行高与单元格内边距布局、非矩形图片遮罩裁剪与外框描边、DOCX 大纲目录读取、全格式超链接点击与内部跳转支持，并用自研精简 UTF-16/GB18030 解码器替换 `encoding_rs` 显著降低 HAR 包体积，`schemaVersion` 保持 **9** 不变。
+
+### 排版与特性
+
+- **PPTX 表格样式级联、边框、行高与内边距（`core` / `viewer-ohos`）**：
+  - `core` 新增 `ppt/tableStyles.xml` 条件样式与边框级联解析，并输出可选字段 `rowHeights` 与 `cellPaddings`；鸿蒙端 `OfficeModel.ets`、`CanvasElementDrawer.ets`、`OfficePreviewView.ets` 与 `OfficeThumbnail.ets` 同步支持行高、四边内边距与单元格边框渲染及选区对齐。
+- **非矩形图片遮罩裁剪与外框描边（`core` / `viewer-ohos`）**：
+  - `core` 为 PPTX 与 XLSX 图片解析椭圆、圆角矩形、预设几何与自定义路径蒙版及边框；鸿蒙端 `CanvasElementDrawer.ets` 与 `RenderUtils.ets` 同步接入非矩形路径裁剪与描边绘制。
+- **DOCX 大纲目录与跨格式超链接（`core` / `viewer-ohos`）**：
+  - `OfficeModel.ets` 新增 `outline`、`link`、`pageHeight` 与 `pageBreakBefore` 模型字段；`OfficePreviewView.ets` 同步暴露 `getOutline()` 接口并支持 DOC/PPT/表格外部链接 `onLinkClick` 回调与内部页/幻灯片/工作表跳转。
+
+### 优化与测试
+
+- **体积优化（`core`）**：新增 `core/src/text_encoding.rs` 替换 `encoding_rs`，HarmonyOS HAR 体积由约 1725 KiB 缩减至 **约 1584 KiB**。
+- **测试**：新增 `scripts/tests/PptxTableLayoutChecks.ts`（48 项断言）校验鸿蒙端表格行高、单元格内边距与文本选区对齐。
+
 ## 0.19.0
 
 发布页面：[v0.19.0 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.19.0)。

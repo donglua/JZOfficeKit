@@ -1,5 +1,30 @@
 # 更新日志
 
+## 0.20.0
+
+发布页面：[v0.20.0 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.20.0)。
+
+本版本新增 PPTX 表格边框与 `tableStyles.xml` 样式级联、表格行高与单元格内边距三端排版/选区支持、PPTX / XLSX 非矩形图片遮罩裁剪与描边、DOCX 大纲目录提取与三端导航 API、DOCX / PPTX / XLSX 超链接提取与内部跳转支持，以及 macOS 端 DOCX 分页排版与多页矢量 PDF 导出（Android 同步接入 `pageBreakBefore` 与 `pageHeight` 换页偏移）；同时用自研精简 UTF-16 与 GB18030 解码器替换 `encoding_rs` 缩减多端产物体积，`schemaVersion` 保持 **9** 不变。
+
+### 排版与特性
+
+- **PPTX 表格样式级联、边框、行高与内边距（`core` / Android / HarmonyOS NEXT / macOS）**：
+  - **核心解析（`core`）**：新增 `core/src/pptx/table_style.rs` 与 `core/src/pptx/colors.rs` 主题字体/填充辅助，按 OOXML 优先级级联 `ppt/tableStyles.xml` 的条件样式块、`<a:tblBg>` 与 `<a:tcPr>`（含 `tcTxStyle` 文本基线覆盖 `master` 默认样式、合并单元格锚点边框保留以及未命中任何边框规则时回落默认网格）；`Element` 新增可选字段 `rowHeights` 与 `cellPaddings`（`schemaVersion` 保持 9）。
+  - **三端排版与选区**：Android（`viewer`：`DocumentDecoder`、`OfficeRenderer`）、HarmonyOS NEXT（`viewer-ohos`：`OfficeModel.ets`、`CanvasElementDrawer.ets`、`OfficePreviewView.ets`、`OfficeThumbnail.ets`）与 macOS（`viewer-macos`：`OfficeModel.swift`、`CGElementDrawer.swift`、`TextSelectionModel.swift`）同步支持 `rowHeights`、`cellPaddings`（统一拒绝负内边距）与 `cellBorders` 渲染及文本选区命中对齐；同步更新 `sample.pptx` 综合样例。
+- **非矩形图片遮罩裁剪与外框描边（`core` / Android / HarmonyOS NEXT / macOS）**：
+  - `core` 在 `pptx/styles.rs` 新增 `picture_mask_paths`，为 PPTX 与 XLSX 图片解析 `ellipse`、`roundRect`、26 种预设几何（`prstGeom`）及自定义路径（`custGeom`）裁剪蒙版与 `<a:ln>` 边框描边；Android（`OfficeRenderer`）、HarmonyOS NEXT（`CanvasElementDrawer.ets`、`RenderUtils.ets`）与 macOS（`CGElementDrawer`）同步接入非矩形路径裁剪与边框绘制。
+- **DOCX 大纲目录与跳转 API（`core` / Android / HarmonyOS NEXT / macOS）**：
+  - `core` 从标题样式（`Heading 1~6` / 中文标题样式）与 `w:outlineLvl` 提取大纲目录写入 `Document.outline`（`schemaVersion` 保持 9）；Android（`getOutline()` / `jumpToBlock()`）、HarmonyOS NEXT（`getOutline()`）与 macOS（`outline` / `jumpToBlock()`）同步暴露目录读取与块跳转能力。
+- **跨格式超链接解析与内部跳转（`core` / Android / HarmonyOS NEXT / macOS）**：
+  - `core` 为 DOCX 段落/图片、PPTX 文本与形状、XLSX 单元格解析外部 URL（拦截 `javascript:`、`file:`、`data:` 等不安全协议）及内部跳转目标（`#block:<n>`、`#slide:<n>`、`#sheet:<name>[!<cell>]`）；三端 `OfficePreviewView` 同步支持内部跳转与 `onLinkClick` 回调，macOS 同步接入 `TextSelectionModel` 链接命中检测。
+- **DOCX 分页布局与多页矢量 PDF 导出（`core` / macOS / Android）**：
+  - `core` 输出文档 `pageHeight`（来自 `w:pgSz/@h`）与块级 `pageBreakBefore`（含 `<w:pageBreakBefore/>` 与 `<w:br w:type="page"/>`）；macOS 端（`CGElementDrawer`、`OfficePreviewView`、`OfficeThumbnail`、`OfficeExporter`）完整实现 DOCX 按页切分预览、按页缩略图与多页矢量 PDF 导出；Android 端（`OfficeRenderer`）支持 `pageBreakBefore` 与 `pageHeight` 换页偏移；鸿蒙端已在 `OfficeModel.ets` 同步字段定义，渲染切分待后续版本跟进。
+
+### 优化与测试
+
+- **解码器体积优化（`core`）**：新增 `core/src/text_encoding.rs`（精简 UTF-16LE/BE 与 GB18030/GBK 解码器）替换 `encoding_rs` 依赖。
+- **测试**：新增 `core/tests/docx_outline.rs`（2 项）、`core/tests/docx_pagination.rs`（1 项）与 `core/tests/hyperlinks.rs`（3 项），扩展 `core/tests/pptx_tables.rs`（11 项）、`core/tests/pptx_drawing.rs`、`core/tests/xlsx_drawings.rs`（18 项）；新增 HarmonyOS `scripts/tests/PptxTableLayoutChecks.ts`（48 项断言）；扩展 Android `scripts/tests/DocumentDecoderChecks.java`（188 → **220** 项断言）与设备端 `PptxTableChecks`；macOS `JZOfficeTests.swift` 扩展至 **56** 项测试并全部通过。
+
 ## 0.19.0
 
 发布页面：[v0.19.0 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.19.0)。
