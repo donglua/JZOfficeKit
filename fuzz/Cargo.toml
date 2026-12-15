@@ -1,0 +1,52 @@
+[package]
+name = "jz-office-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+jz-office-core = { path = "../core" }
+serde_json = "=1.0.149"
+zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }
+
+[[bin]]
+name = "parse_docx"
+path = "fuzz_targets/parse_docx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_pptx"
+path = "fuzz_targets/parse_pptx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_xlsx"
+path = "fuzz_targets/parse_xlsx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parse_csv"
+path = "fuzz_targets/parse_csv.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mutate_package"
+path = "fuzz_targets/mutate_package.rs"
+test = false
+doc = false
+bench = false
+
+# 与根 workspace 隔离：fuzz 依赖 nightly 与 libFuzzer，不进入发布构建与常规 CI。
+[workspace]

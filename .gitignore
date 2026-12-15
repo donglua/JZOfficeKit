@@ -30,3 +30,9 @@ __pycache__/
 # 本地工具链缓存（沙箱内构建用）
 .gradle-user/
 .swift-cache/
+
+# fuzz 语料与崩溃样本（种子在 fuzz/seeds/ 入仓）
+fuzz/corpus/
+fuzz/artifacts/
+fuzz/target/
+fuzz/Cargo.lock

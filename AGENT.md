@@ -59,6 +59,9 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 
+# 模糊测试（nightly + cargo-fuzz，与根 workspace 隔离，见 fuzz/README.md）
+cargo +nightly fuzz run mutate_package -- -max_total_time=300 -timeout=10 -rss_limit_mb=2048
+
 # 生成综合样例（默认输出到 demo/src/main/assets/samples/）及专项测试固件
 cargo run -p jz-office-core --example fixtures
 cargo run -p jz-office-core --example fixtures -- --tests
