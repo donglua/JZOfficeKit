@@ -151,13 +151,19 @@ fn section_matches(
     move |r: usize, c: usize| match section.as_str() {
         "wholeTbl" => true,
         "band1V" => {
-            band_col && c >= band_col_start && c < band_col_end && (c - band_col_start) % 2 == 0
+            band_col
+                && c >= band_col_start
+                && c < band_col_end
+                && (c - band_col_start).is_multiple_of(2)
         }
         "band2V" => {
             band_col && c >= band_col_start && c < band_col_end && (c - band_col_start) % 2 == 1
         }
         "band1H" => {
-            band_row && r >= band_row_start && r < band_row_end && (r - band_row_start) % 2 == 0
+            band_row
+                && r >= band_row_start
+                && r < band_row_end
+                && (r - band_row_start).is_multiple_of(2)
         }
         "band2H" => {
             band_row && r >= band_row_start && r < band_row_end && (r - band_row_start) % 2 == 1

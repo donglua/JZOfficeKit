@@ -117,7 +117,7 @@ fn round_rect_adjustment_clamps_radius_to_half_the_short_side() -> TestResult {
                 PathCommand::Cubic(points) => points,
                 PathCommand::Close => &[],
             };
-            for point in points.chunks_exact(2) {
+            for point in points.as_chunks::<2>().0 {
                 assert!((0.0..=720.0).contains(&point[0]));
                 assert!((0.0..=346.0).contains(&point[1]));
             }

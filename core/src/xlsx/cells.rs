@@ -136,7 +136,7 @@ fn truncate_preview(text: &mut String, document: &mut Document) {
     let mut last_boundary = 0_usize;
     for (idx, ch) in text.char_indices() {
         let len = ch.len_utf16();
-        if units + len <= MAX_CELL_PREVIEW_UTF16 - 1 {
+        if units + len < MAX_CELL_PREVIEW_UTF16 {
             last_boundary = idx + ch.len_utf8();
         }
         units += len;

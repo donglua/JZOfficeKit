@@ -47,7 +47,7 @@ fn points<const N: usize>(command: &Node, scale: [f32; 2]) -> Option<[f32; N]> {
         return None;
     }
     let mut result = [0.0; N];
-    for (point, pair) in command.children.iter().zip(result.chunks_exact_mut(2)) {
+    for (point, pair) in command.children.iter().zip(result.as_chunks_mut::<2>().0) {
         if point.name != "pt" {
             return None;
         }

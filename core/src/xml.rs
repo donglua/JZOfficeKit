@@ -34,12 +34,14 @@ impl Node {
 
 pub(crate) fn parse(bytes: Vec<u8>) -> Result<Node> {
     let text = if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
-        if bytes.len() % 2 != 0 {
+        if !bytes.len().is_multiple_of(2) {
             return Err(Error::Invalid("Truncated UTF-16 XML"));
         }
         let little = bytes.starts_with(&[0xff, 0xfe]);
         let units: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|v| {
                 if little {
                     u16::from_le_bytes([v[0], v[1]])

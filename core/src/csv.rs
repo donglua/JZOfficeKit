@@ -290,7 +290,7 @@ fn strip_excel_sep_directive(text: &str) -> Option<(u8, &str)> {
 
 /// 通过抽样前 20 行引号外字符频次与一致性自动探测 `,` / `;` / `\t`
 fn detect_csv_delimiter(text: &str) -> u8 {
-    let candidates: [u8; 3] = [b',', b';', b'\t'];
+    let candidates: [u8; 3] = *b",;\t";
     let mut counts: [Vec<usize>; 3] = [Vec::new(), Vec::new(), Vec::new()];
 
     let mut sampled_lines = 0_usize;

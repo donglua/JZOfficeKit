@@ -712,7 +712,7 @@ fn render_plain(value: &Decimal, skeleton: &Skeleton, shift: i32) -> Option<(Str
         text.push('0');
     }
     for (offset, digit) in padded[int_start..split].iter().enumerate() {
-        if skeleton.grouped && offset > 0 && (width_int - offset) % 3 == 0 {
+        if skeleton.grouped && offset > 0 && (width_int - offset).is_multiple_of(3) {
             text.push(',');
         }
         text.push(char::from(*digit));

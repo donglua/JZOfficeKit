@@ -377,7 +377,7 @@ struct Calendar {
 }
 
 const fn leap(year: u32) -> bool {
-    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
 }
 
 const fn days_before_year(year: u32) -> u32 {
@@ -420,8 +420,7 @@ fn calendar(serial: u32, date1904: bool) -> Option<Calendar> {
         30,
         31,
     ];
-    let mut month = 1;
-    for days in lengths {
+    for (month, days) in (1_u32..).zip(lengths) {
         if remaining < days {
             return Some(Calendar {
                 year,
@@ -430,7 +429,6 @@ fn calendar(serial: u32, date1904: bool) -> Option<Calendar> {
             });
         }
         remaining -= days;
-        month += 1;
     }
     None
 }

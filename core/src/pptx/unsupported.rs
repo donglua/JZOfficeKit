@@ -52,10 +52,8 @@ pub(super) fn warn(node: &Node, doc: &mut Document) {
         "audioFile" | "videoFile" | "media" => {
             doc.warn("PPTX multimedia and embedded objects are not supported.")
         }
-        "effectLst" | "effectDag" | "scene3d" | "sp3d" => {
-            if !node.children.is_empty() {
-                doc.warn("PPTX shape effects and 3D styling are not supported.");
-            }
+        "effectLst" | "effectDag" | "scene3d" | "sp3d" if !node.children.is_empty() => {
+            doc.warn("PPTX shape effects and 3D styling are not supported.");
         }
         _ => (),
     }

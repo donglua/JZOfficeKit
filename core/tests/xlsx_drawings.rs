@@ -394,7 +394,7 @@ fn renders_nested_groups_and_preserves_z_order() -> TestResult {
     let group = format!(
         r#"<xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id="4" name="Group"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="1270000"/><a:chOff x="0" y="0"/><a:chExt cx="2540000" cy="1270000"/></a:xfrm></xdr:grpSpPr>{}{}</xdr:grpSp>"#,
         r#"<xdr:grpSp><xdr:nvGrpSpPr><xdr:cNvPr id="5" name="Inner"/><xdr:cNvGrpSpPr/></xdr:nvGrpSpPr><xdr:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/><a:chOff x="0" y="0"/><a:chExt cx="1270000" cy="635000"/></a:xfrm></xdr:grpSpPr><xdr:sp><xdr:nvSpPr><xdr:cNvPr id="6" name="InnerShape"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="E53935"/></a:solidFill></xdr:spPr><xdr:txBody><a:bodyPr/><a:p><a:r><a:t>组内文本</a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:grpSp>"#,
-        &framed_picture(7, 1_270_000, 0, 1_270_000, 635_000),
+        framed_picture(7, 1_270_000, 0, 1_270_000, 635_000),
     );
     let document = parse(&drawing(&one_cell((1, 1), 2_540_000, 1_270_000, &group)))?;
     let elements = &document.sheets[0].elements;

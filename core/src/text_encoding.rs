@@ -20,10 +20,10 @@ pub(crate) fn decode_utf16_be(bytes: &[u8]) -> (String, bool) {
 }
 
 fn decode_utf16(bytes: &[u8], big_endian: bool) -> (String, bool) {
-    let mut chunks = bytes.chunks_exact(2);
+    let (pairs, remainder) = bytes.as_chunks::<2>();
     let mut out = String::with_capacity(bytes.len() / 2);
     let mut had_errors = false;
-    let units = chunks.by_ref().map(|pair| {
+    let units = pairs.iter().map(|pair| {
         if big_endian {
             u16::from_be_bytes([pair[0], pair[1]])
         } else {
@@ -39,7 +39,7 @@ fn decode_utf16(bytes: &[u8], big_endian: bool) -> (String, bool) {
             }
         }
     }
-    if !chunks.remainder().is_empty() {
+    if !remainder.is_empty() {
         had_errors = true;
         out.push('\u{FFFD}');
     }
