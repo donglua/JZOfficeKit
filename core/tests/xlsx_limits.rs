@@ -137,7 +137,7 @@ fn stored_cell_budget_is_workbook_wide() -> TestResult {
 }
 
 #[test]
-fn shared_string_expansion_obeys_text_budget() -> TestResult {
+fn shared_string_expansion_counts_truncated_preview() -> TestResult {
     let mut parts = fixture(&format!(
         "<sheetData><row>{}</row></sheetData>",
         r#"<c t="s"><v>0</v></c>"#.repeat(9)
@@ -147,9 +147,11 @@ fn shared_string_expansion_obeys_text_budget() -> TestResult {
         "xl/sharedStrings.xml",
         &format!("<sst><si><t>{}</t></si></sst>", "x".repeat(1024 * 1024)),
     );
-    assert!(matches!(
-        parse_reader(Cursor::new(archive(&parts)?)),
-        Err(Error::Limit("XLSX text exceeds 8 MiB"))
-    ));
+    // 预算按模型保留量计数：1 MiB 共享字符串只在加载时计一次，
+    // 每个引用格保留的是 4096 码元截断预览，不再按原文重复扣费。
+    let document = parse_reader(Cursor::new(archive(&parts)?))?;
+    let cells = &document.sheets[0].cells;
+    assert_eq!(cells.len(), 9);
+    assert!(cells.iter().all(|cell| cell.text.chars().count() <= 4096));
     Ok(())
 }

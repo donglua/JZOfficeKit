@@ -79,7 +79,8 @@ pub(crate) fn parse(pkg: &mut Package, main_part: &str, scope: crate::Scope) -> 
     if count == 0 {
         return Err(Error::Invalid("PPTX has no slides"));
     }
-    if count > MAX_SLIDES {
+    // 首屏只渲染第一页，总页数超限不拦截封面；完整解析仍受 100 页上限约束。
+    if scope == crate::Scope::Full && count > MAX_SLIDES {
         return Err(Error::Limit("PPTX exceeds 100 slides"));
     }
     let mut cache = Cache::default();

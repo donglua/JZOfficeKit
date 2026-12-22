@@ -113,9 +113,8 @@ fn pptx(root: &Node) -> Result<Metadata> {
     if count == 0 {
         return Err(Error::Invalid("PPTX has no slides"));
     }
-    if count > crate::pptx::MAX_SLIDES {
-        return Err(Error::Limit("PPTX exceeds 100 slides"));
-    }
+    // 元数据只报数：完整解析的 100 页上限不拦截列表页拿页数，
+    // 计数本身已被部件大小与 XML 节点上限约束。
     let mut result = metadata(Kind::PPTX, width, height);
     result.page_count = u32::try_from(count).unwrap_or(u32::MAX);
     Ok(result)
@@ -126,9 +125,7 @@ fn xlsx(root: &Node) -> Result<Metadata> {
     let sheets = root
         .child("sheets")
         .ok_or(Error::Invalid("Missing XLSX sheets"))?;
-    if sheets.named("sheet").count() > crate::xlsx::MAX_SHEETS {
-        return Err(Error::Limit("XLSX exceeds 32 sheets"));
-    }
+    // 同上：32 表是完整解析上限，元数据照常报可见表名与数量。
     let mut result = metadata(Kind::XLSX, 1.0, 0.0);
     let mut names = std::collections::HashSet::new();
     for sheet in sheets.named("sheet") {

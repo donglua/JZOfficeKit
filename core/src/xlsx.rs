@@ -85,7 +85,8 @@ pub(crate) fn parse(package: &mut Package, part: &str, scope: crate::Scope) -> R
     let sheet_nodes = root
         .child("sheets")
         .ok_or(Error::Invalid("Missing XLSX sheets"))?;
-    if sheet_nodes.named("sheet").count() > MAX_SHEETS {
+    // 首屏只解析首个可见表、其余仅保留名称，总表数超限不拦截封面。
+    if scope == crate::Scope::Full && sheet_nodes.named("sheet").count() > MAX_SHEETS {
         return Err(Error::Limit("XLSX exceeds 32 sheets"));
     }
     let theme = related_xml(package, part, "theme")?;

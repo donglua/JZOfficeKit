@@ -12,7 +12,7 @@ use std::{
 };
 use support::{
     docx,
-    package::{archive, TestResult},
+    package::{archive, replace, TestResult},
     pptx, xlsx,
 };
 
@@ -108,6 +108,53 @@ fn first_viewport_scope_limits_pages_sheets_and_blocks() -> TestResult {
         full.header_blocks.len(),
         "Headers are part of the cover and stay complete"
     );
+    Ok(())
+}
+
+#[test]
+fn metadata_and_first_viewport_ignore_full_parse_count_limits() -> TestResult {
+    // 101 页 PPTX：完整解析受 100 页上限约束，但元数据报数与首屏封面不应被拦截
+    let mut parts = pptx::parts();
+    let ids: String = (0..101)
+        .map(|i| format!(r#"<p:sldId id="{}" r:id="rFirst"/>"#, 256 + i))
+        .collect();
+    replace(
+        &mut parts,
+        "ppt/presentation.xml",
+        &pptx::PRESENTATION.replace(
+            r#"<p:sldIdLst><p:sldId id="257" r:id="rSecond"/><p:sldId id="256" r:id="rFirst"/></p:sldIdLst>"#,
+            &format!("<p:sldIdLst>{ids}</p:sldIdLst>"),
+        ),
+    );
+    let bytes = archive(&parts)?;
+    assert!(parse_reader_scoped(Cursor::new(bytes.clone()), Scope::Full).is_err());
+    let viewport = parse_reader_scoped(Cursor::new(bytes.clone()), Scope::FirstViewport)?;
+    assert_eq!(viewport.pages.len(), 1);
+    let temporary = TemporaryFile::new("slides.bin", &bytes)?;
+    let json: serde_json::Value = serde_json::from_str(&metadata_path_to_json(&temporary.path)?)?;
+    assert_eq!(json["pageCount"], 101);
+
+    // 33 表 XLSX：同理，元数据报 33、首屏只解析首表、完整解析报错
+    let mut parts = xlsx::parts();
+    let sheets: String = (0..33)
+        .map(|i| format!(r#"<sheet name="S{i}" sheetId="{}" r:id="first"/>"#, i + 1))
+        .collect();
+    replace(
+        &mut parts,
+        "xl/workbook.xml",
+        &format!(
+            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>{sheets}</sheets></workbook>"#
+        ),
+    );
+    let bytes = archive(&parts)?;
+    assert!(parse_reader_scoped(Cursor::new(bytes.clone()), Scope::Full).is_err());
+    let viewport = parse_reader_scoped(Cursor::new(bytes.clone()), Scope::FirstViewport)?;
+    assert_eq!(viewport.sheets.len(), 33);
+    assert!(!viewport.sheets[0].cells.is_empty());
+    assert!(viewport.sheets[1].cells.is_empty());
+    let temporary = TemporaryFile::new("sheets.bin", &bytes)?;
+    let json: serde_json::Value = serde_json::from_str(&metadata_path_to_json(&temporary.path)?)?;
+    assert_eq!(json["pageCount"], 33);
     Ok(())
 }
 
