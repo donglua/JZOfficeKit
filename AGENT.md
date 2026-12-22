@@ -62,6 +62,9 @@ cargo test --workspace --locked
 # 模糊测试（nightly + cargo-fuzz，与根 workspace 隔离，见 fuzz/README.md）
 cargo +nightly fuzz run mutate_package -- -max_total_time=300 -timeout=10 -rss_limit_mb=2048
 
+# 解析耗时基准（完整解析 + JSON 序列化，不走缓存；方法与基线见 docs/BENCHMARKS.md）
+cargo run --release -p jz-office-core --example bench_parse -- --iterations 50 <文件...>
+
 # 生成综合样例（默认输出到 demo/src/main/assets/samples/）及专项测试固件
 cargo run -p jz-office-core --example fixtures
 cargo run -p jz-office-core --example fixtures -- --tests
