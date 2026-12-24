@@ -224,3 +224,91 @@ fn docx_table_parses_tbl_borders() -> TestResult {
     assert_eq!(table.stroke_width, 1.0);
     Ok(())
 }
+
+#[test]
+fn docx_table_parses_cell_margins_row_heights_and_pct_widths() -> TestResult {
+    let body = r#"
+<w:tbl>
+  <w:tblPr>
+    <w:tblCellMar>
+      <w:top w:w="120" w:type="dxa"/>
+      <w:right w:w="160" w:type="dxa"/>
+      <w:bottom w:w="120" w:type="dxa"/>
+      <w:left w:w="160" w:type="dxa"/>
+    </w:tblCellMar>
+  </w:tblPr>
+  <w:tr>
+    <w:trPr><w:trHeight w:val="560" w:hRule="atLeast"/></w:trPr>
+    <w:tc>
+      <w:tcPr>
+        <w:tcW w:w="1000" w:type="pct"/>
+        <w:tcMar><w:left w:w="240" w:type="dxa"/></w:tcMar>
+      </w:tcPr>
+      <w:p><w:r><w:t>时间</w:t></w:r></w:p>
+    </w:tc>
+    <w:tc>
+      <w:tcPr><w:tcW w:w="4000" w:type="pct"/></w:tcPr>
+      <w:p><w:r><w:t>安排</w:t></w:r></w:p>
+    </w:tc>
+  </w:tr>
+</w:tbl>
+"#;
+    let parts = table_parts(body);
+    let doc = parse_reader(Cursor::new(archive(&parts)?))?;
+    let table = &doc.blocks[0];
+    assert_eq!(table.row_heights.len(), 1);
+    assert!((table.row_heights[0] - 28.0).abs() < 0.01);
+    assert_eq!(table.cell_paddings.len(), 1);
+    assert_eq!(table.cell_paddings[0][0], [6.0, 8.0, 6.0, 12.0]);
+    assert_eq!(table.cell_paddings[0][1], [6.0, 8.0, 6.0, 8.0]);
+    let ratio = table.column_widths[1] / table.column_widths[0];
+    assert!(
+        (ratio - 4.0).abs() < 0.05,
+        "expected 4:1 ratio, got {ratio}"
+    );
+    Ok(())
+}
+
+#[test]
+fn docx_table_autofits_equal_grid_by_content_but_respects_fixed_layout() -> TestResult {
+    let make_body = |layout: &str| {
+        format!(
+            r#"
+<w:tbl>
+  <w:tblPr>{layout}</w:tblPr>
+  <w:tblGrid>
+    <w:gridCol w:w="4500"/>
+    <w:gridCol w:w="4500"/>
+  </w:tblGrid>
+  <w:tr>
+    <w:tc><w:p><w:r><w:t>时间</w:t></w:r></w:p></w:tc>
+    <w:tc><w:p><w:r><w:t>安排</w:t></w:r></w:p></w:tc>
+  </w:tr>
+  <w:tr>
+    <w:tc><w:p><w:r><w:t>09:30-12:00</w:t></w:r></w:p></w:tc>
+    <w:tc><w:p><w:r><w:t>前往中山市儿童公园游玩海盗船、阳光谷沙池与大滑梯，中午回石岐老城附近吃乳鸽午饭并回酒店午睡。</w:t></w:r></w:p></w:tc>
+  </w:tr>
+</w:tbl>
+"#
+        )
+    };
+
+    let auto_doc = parse_reader(Cursor::new(archive(&table_parts(&make_body("")))?))?;
+    let auto_tbl = &auto_doc.blocks[0];
+    assert!(
+        auto_tbl.column_widths[1] > auto_tbl.column_widths[0] * 2.0,
+        "autofit table should widen prose column: {:?}",
+        auto_tbl.column_widths
+    );
+
+    let fixed_doc = parse_reader(Cursor::new(archive(&table_parts(&make_body(
+        r#"<w:tblLayout w:type="fixed"/>"#,
+    )))?))?;
+    let fixed_tbl = &fixed_doc.blocks[0];
+    assert!(
+        (fixed_tbl.column_widths[0] - fixed_tbl.column_widths[1]).abs() < 0.1,
+        "fixed layout must keep equal widths: {:?}",
+        fixed_tbl.column_widths
+    );
+    Ok(())
+}
