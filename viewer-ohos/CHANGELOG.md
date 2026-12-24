@@ -8,7 +8,7 @@
 
 ### 修复
 
-- **macOS XCFramework 体积（`viewer-macos`）**：Rust fat LTO 把 LLVM bitcode 嵌入静态库（`__LLVM,__bitcode` 段占 79.3%），macOS 链接不消费 bitcode、App 链接时即被丢弃，却把 0.21.0 的 `CJZOffice-0.21.0.xcframework.zip` 撑到 12,589,457 B（约 12.0 MiB）。`scripts/build-macos.sh` 在 `ld -r` 后新增 `bitcode_strip -r` 剥离，并加双门禁：静态库残留 `__bitcode` 段或 XCFramework zip 超过 4 MiB 预算（按 0.21.0 产物实测剥离后约 2.28 MB 定值）即构建失败。实际 0.21.1 产物大小见 README 产物体积表（发布后回填）。
+- **macOS XCFramework 体积（`viewer-macos`）**：Rust fat LTO 把 LLVM bitcode 嵌入静态库（`__LLVM,__bitcode` 段占 79.3%），macOS 链接不消费 bitcode、App 链接时即被丢弃，却把 0.21.0 的 `CJZOffice-0.21.0.xcframework.zip` 撑到 12,589,457 B（约 12.0 MiB）。`scripts/build-macos.sh` 在 `ld -r` 后用 Rust 工具链 `llvm-tools` 的 `llvm-objcopy --remove-section` 删除 `__LLVM` 段各节（Xcode 15 起 `xcrun bitcode_strip` 已失效），并加双门禁：静态库残留 `__bitcode` 段或 XCFramework zip 超过 4 MiB 预算（按 0.21.0 产物实测剥离后约 2.28 MB 定值）即构建失败。实际 0.21.1 产物大小见 README 产物体积表（发布后回填）。
 
 ## 0.21.0
 

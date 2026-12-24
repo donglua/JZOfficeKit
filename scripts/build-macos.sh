@@ -27,12 +27,36 @@ MAX_XCFRAMEWORK_ZIP_BYTES=$((4 * 1024 * 1024))
 # __LLVM,__bitcode 段，否则分发包会被无用 bitcode 撑大数倍。
 assert_no_bitcode() {
     local file="$1"
-    if xcrun otool -l "${file}" | grep -q '__bitcode'; then
+    local load_commands
+    load_commands="$(xcrun otool -l "${file}")"
+    if grep -q '__bitcode' <<<"${load_commands}"; then
         echo "error: ${file} still contains an __LLVM,__bitcode section" >&2
-        echo "       bitcode_strip in shrink_staticlib did not take effect" >&2
+        echo "       llvm-objcopy section removal in shrink_staticlib did not take effect" >&2
         exit 1
     fi
 }
+
+# Xcode 15 起移除了 ld 的 -bitcode_strip，xcrun bitcode_strip 随之失效；
+# 改用 Rust 工具链 llvm-tools 组件自带的 llvm-objcopy 删 __LLVM 段各节
+# （已用 0.21.0 产物双架构切片实测：删节后无 __bitcode、导出符号完整）。
+resolve_llvm_objcopy() {
+    local host sysroot tool
+    host="$(rustc -vV | sed -n 's/^host: //p')"
+    sysroot="$(rustc --print sysroot)"
+    tool="${sysroot}/lib/rustlib/${host}/bin/llvm-objcopy"
+    if [[ ! -x "${tool}" ]]; then
+        rustup component add llvm-tools >/dev/null 2>&1 \
+            || rustup component add llvm-tools-preview >/dev/null 2>&1 \
+            || true
+    fi
+    if [[ ! -x "${tool}" ]]; then
+        echo "error: llvm-objcopy not found at ${tool}" >&2
+        echo "       install it with: rustup component add llvm-tools" >&2
+        exit 1
+    fi
+    printf '%s\n' "${tool}"
+}
+LLVM_OBJCOPY="$(resolve_llvm_objcopy)"
 
 shrink_staticlib() {
     local arch="$1"
@@ -52,9 +76,15 @@ shrink_staticlib() {
         -exported_symbol _jz_office_free_bytes \
         "${input_a}" \
         -o "${tmp_o}"
-    # Rust fat LTO 会把 LLVM bitcode 嵌入静态库（__LLVM,__bitcode 段），
-    # macOS 链接不消费 bitcode，组装归档前剥离，避免 XCFramework 虚胖。
-    xcrun bitcode_strip "${tmp_o}" -r -o "${tmp_o}.stripped"
+    # Rust fat LTO 与 std rlib 会把 LLVM bitcode 嵌入静态库（__LLVM,__bitcode
+    # 段），macOS 链接不消费 bitcode，组装归档前剥离，避免 XCFramework 虚胖。
+    "${LLVM_OBJCOPY}" \
+        --remove-section=__LLVM,__bitcode \
+        --remove-section=__LLVM,__bundle \
+        --remove-section=__LLVM,__cmdline \
+        --remove-section=__LLVM,__swift_cmdline \
+        --remove-section=__LLVM,__asm \
+        "${tmp_o}" "${tmp_o}.stripped"
     mv -f "${tmp_o}.stripped" "${tmp_o}"
     xcrun libtool -static -o "${output_a}" "${tmp_o}"
     rm -f "${tmp_o}"
