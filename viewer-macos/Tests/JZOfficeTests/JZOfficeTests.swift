@@ -4431,6 +4431,39 @@ struct JZOfficeTests {
         #expect(plan.pages[0].bodyIndices == [0], "第一页只应包含占位块，标题不应孤立留在页尾")
         #expect(plan.pages[1].bodyIndices == [1, 2], "标题应与下一段同处第二页")
     }
+
+    @Test("DOCX 空表格布局高度为 0，不再回退为 80pt 空白块")
+    func docxEmptyTableHasZeroLayoutHeight() throws {
+        let json = """
+        {
+          "schemaVersion": 9,
+          "kind": "DOCX",
+          "width": 595,
+          "pageHeight": 400,
+          "marginTop": 40,
+          "marginBottom": 40,
+          "marginLeft": 40,
+          "marginRight": 40,
+          "pages": [],
+          "sheets": [],
+          "cellStyles": [],
+          "warnings": [],
+          "blocks": [
+            {
+              "type": "TABLE",
+              "width": 515,
+              "height": 0,
+              "rows": []
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+
+        let doc = try JSONDecoder().decode(OfficeDocument.self, from: json)
+        let plan = CGElementDrawer.layoutDocxBlocks(in: doc)
+        #expect(plan.placements.count == 1)
+        #expect(plan.placements[0].frame.height == 0)
+    }
 }
 
 /// ZIP 固件构造用的小端追加助手：ZIP 头部字段全部是小端定长整数。

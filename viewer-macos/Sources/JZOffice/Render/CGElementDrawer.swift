@@ -1572,10 +1572,14 @@ public enum CGElementDrawer {
                 }
             } else if block.type == .line {
                 elH = 0
-            } else if block.type == .table && !block.rows.isEmpty {
-                var tbl = block
-                tbl.width = elW
-                elH = measureTableHeight(element: tbl)
+            } else if block.type == .table {
+                if block.rows.isEmpty {
+                    elH = 0
+                } else {
+                    var tbl = block
+                    tbl.width = elW
+                    elH = measureTableHeight(element: tbl)
+                }
             }
 
             if isFloating {
@@ -1681,7 +1685,7 @@ public enum CGElementDrawer {
                 }
 
                 func measureInlineBlock(at y: CGFloat, obstacles: [DocxWrapObstacle]) -> (CGFloat, [DocxWrapObstacle]) {
-                    if elH > 0 || block.type == .line {
+                    if elH > 0 || block.type == .line || (block.type == .table && block.rows.isEmpty) {
                         return (elH, [])
                     }
                     guard !block.paragraphs.isEmpty else { return (80, []) }
