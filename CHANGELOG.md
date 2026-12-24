@@ -1,5 +1,28 @@
 # 更新日志
 
+## 0.21.0
+
+发布页面：[v0.21.0 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.21.0)。
+
+本版本为 DOCX 表格补齐单元格内边距、行高、百分比列宽与 autofit 等宽网格解析，macOS 端实现表格按行分页与标题同页保持；同时修复空表格空白占位、混合 dxa/pct 列宽被整表丢弃、单元格边距 `type="nil"` 未生效，以及元数据与首屏被全量解析计数上限误伤的问题，并新增解析器 cargo-fuzz 目标与解析耗时基准基线，`schemaVersion` 保持 **9** 不变。
+
+### 排版与特性
+
+- **DOCX 表格解析补齐（`core`）**：解析 `w:tblCellMar` / `w:tcMar` 单元格内边距（兼容 `left`/`right` 与逻辑方向 `start`/`end`）、`w:trHeight` 行高、`w:tcW` / `w:tblW` 百分比宽度（按 1/50 百分比换算并钳位），autofit 表格按等宽网格归一化列宽；结果写入既有可选字段 `rowHeights` 与 `cellPaddings`，三端既有排版与选区逻辑直接受益。
+- **macOS 表格按行分页（`viewer-macos`）**：DOCX 长表格跨页时按行拆分切片绘制、选区与导出，标题与下一块同页保持（keep-with-next），避免标题孤行落在页尾；空表格布局高度为 0，不再产生空白占位。
+
+### 修复
+
+- **混合列宽**：同一表格混用 dxa 与 pct 列宽时，改为按列判断——已有 dxa 宽度的列保持不变，仅未声明 dxa 的列按百分比取宽，此前只要存在任一 dxa 列宽，全部百分比列宽都会被忽略。
+- **单元格边距 `type="nil"`**：按 OOXML 语义将该边内边距置 0 并覆盖表格默认值，此前被忽略而沿用默认边距。
+- **元数据与首屏上限**：`metadata` 与首屏视口解析不再受全量解析计数上限误伤，大文档可先出元数据与首屏。
+
+### 优化与测试
+
+- **模糊测试与基准（`core`）**：新增文档解析器 cargo-fuzz 目标；新增解析耗时 bench 示例与基线记录（`docs/BENCHMARKS.md`）。
+- **静态检查**：清理 clippy 1.99 新增 lint 并锁定 clippy MSRV。
+- **测试**：`jz-office-core` 共 **593** 项测试通过，新增 DOCX 表格混合列宽、纯 pct/纯 dxa 回归与 `type="nil"` 边距用例；macOS `JZOfficeTests` 共 **59** 项测试全部通过（含空表零高、跨页表格拆分与标题 keep-with-next）。
+
 ## 0.20.0
 
 发布页面：[v0.20.0 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.20.0)。

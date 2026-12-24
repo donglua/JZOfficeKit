@@ -1,5 +1,26 @@
 # 更新日志
 
+## 0.21.0
+
+发布页面：[v0.21.0 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.21.0)。
+
+本版本在 `core` 为 DOCX 表格补齐单元格内边距、行高、百分比列宽与 autofit 等宽网格解析，鸿蒙端既有 `rowHeights` / `cellPaddings` 排版与选区逻辑直接受益；同时修复混合 dxa/pct 列宽被整表丢弃、单元格边距 `type="nil"` 未生效，以及元数据与首屏被全量解析计数上限误伤的问题，并新增解析器 cargo-fuzz 目标与解析耗时基准基线，`schemaVersion` 保持 **9** 不变。
+
+### 排版与特性
+
+- **DOCX 表格解析补齐（`core` / `viewer-ohos`）**：解析 `w:tblCellMar` / `w:tcMar` 单元格内边距（兼容 `left`/`right` 与逻辑方向 `start`/`end`）、`w:trHeight` 行高、`w:tcW` / `w:tblW` 百分比宽度，autofit 表格按等宽网格归一化列宽，写入既有可选字段 `rowHeights` 与 `cellPaddings`。
+
+### 修复
+
+- **混合列宽**：混用 dxa 与 pct 列宽时按列判断，未声明 dxa 的列按百分比取宽，此前百分比列宽会被整表忽略。
+- **单元格边距 `type="nil"`**：该边内边距置 0 并覆盖表格默认值，此前被忽略而沿用默认边距。
+- **元数据与首屏上限**：`metadata` 与首屏视口解析不再受全量解析计数上限误伤。
+
+### 优化与测试
+
+- **模糊测试与基准（`core`）**：新增文档解析器 cargo-fuzz 目标与解析耗时 bench 基线（`docs/BENCHMARKS.md`）；清理 clippy 1.99 新增 lint 并锁定 clippy MSRV。
+- **测试**：`jz-office-core` 共 **593** 项测试通过，新增 DOCX 表格混合列宽与 `type="nil"` 边距用例。
+
 ## 0.20.0
 
 发布页面：[v0.20.0 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.20.0)。

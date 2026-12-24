@@ -6,11 +6,11 @@ A lightweight cross-platform offline Office document preview SDK for **Android**
 
 Both platforms share the Rust parsing core `jz-office-core`; the platform layers use native components and Canvas for layout and drawing. There is no server-side conversion, no WebView, no external Office app and no bundled fonts. Android also offers an optional `viewer-online` module for online document download and cache management.
 
-The latest version is **0.20.0**. See the [CHANGELOG](CHANGELOG.md) (Chinese) for release notes and [AGENT.md](AGENT.md) (Chinese) for development, testing and release guidelines.
+The latest version is **0.21.0**. See the [CHANGELOG](CHANGELOG.md) (Chinese) for release notes and [AGENT.md](AGENT.md) (Chinese) for development, testing and release guidelines.
 
-- **GitHub Release**: [v0.20.0 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.20.0)
-- **Maven Central (Android)**: [io.github.donglua.office:viewer](https://central.sonatype.com/artifact/io.github.donglua.office/viewer/0.20.0) / [viewer-online](https://central.sonatype.com/artifact/io.github.donglua.office/viewer-online/0.20.0)
-- **OHPM (HarmonyOS NEXT)**: `@jzdy/office` (`0.20.0`)
+- **GitHub Release**: [v0.21.0 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.21.0)
+- **Maven Central (Android)**: [io.github.donglua.office:viewer](https://central.sonatype.com/artifact/io.github.donglua.office/viewer/0.21.0) / [viewer-online](https://central.sonatype.com/artifact/io.github.donglua.office/viewer-online/0.21.0)
+- **OHPM (HarmonyOS NEXT)**: `@jzdy/office` (`0.21.0`)
 
 ## Artifact Size
 
@@ -79,14 +79,14 @@ Use `viewer` if you only need to preview local `Uri`s. Use `viewer-online` to al
 ```kotlin
 dependencies {
     // Option 1: local document preview only
-    implementation("io.github.donglua.office:viewer:0.20.0")
+    implementation("io.github.donglua.office:viewer:0.21.0")
 
     // Option 2: online download and cache + local preview
-    implementation("io.github.donglua.office:viewer-online:0.20.0")
+    implementation("io.github.donglua.office:viewer-online:0.21.0")
 }
 ```
 
-> If you copy the AARs from the release assets into a local `libs/` directory, online preview requires both `viewer-0.20.0.aar` and `viewer-online-0.20.0.aar`.
+> If you copy the AARs from the release assets into a local `libs/` directory, online preview requires both `viewer-0.21.0.aar` and `viewer-online-0.21.0.aar`.
 
 ### 2. Local Document Preview
 
@@ -214,7 +214,7 @@ Or add it to the module's `oh-package.json5`:
 ```json5
 {
   "dependencies": {
-    "@jzdy/office": "^0.20.0"
+    "@jzdy/office": "^0.21.0"
   }
 }
 ```
