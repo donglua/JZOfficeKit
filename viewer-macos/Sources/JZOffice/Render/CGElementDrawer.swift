@@ -166,7 +166,7 @@ public enum CGElementDrawer {
 
         // 5. 绘制表格 (TABLE)
         if element.type == .table && !element.rows.isEmpty {
-            drawTable(in: ctx, element: element, images: images)
+            drawTable(in: ctx, element: element, images: images, rowRange: nil)
         }
 
         // 6. 绘制段落文本 (TEXT 或形状内文字)
@@ -475,7 +475,8 @@ public enum CGElementDrawer {
     private static func drawTable(
         in ctx: CGContext,
         element: OfficeElement,
-        images: [String: CGImage]
+        images: [String: CGImage],
+        rowRange: Range<Int>?
     ) {
         let rows = element.rows
         let geom = computeTableGeometry(element: element)
@@ -485,10 +486,15 @@ public enum CGElementDrawer {
         let numRows = rows.count
         guard cols > 0 && numRows > 0 else { return }
 
+        let startRow = max(0, rowRange?.lowerBound ?? 0)
+        let endRow = min(numRows, rowRange?.upperBound ?? numRows)
+        guard startRow < endRow else { return }
+        let sliceY0 = rowTops[startRow]
+
         let borderColor = element.stroke != 0 ? (argbToCGColor(element.stroke) ?? argbToCGColor(0xffb7bec7)) : argbToCGColor(0xffb7bec7)
         let borderWidth = element.strokeWidth > 0 ? element.strokeWidth : 0.6
 
-        for r in 0..<numRows {
+        for r in startRow..<endRow {
             let row = rows[r]
             for c in 0..<cols {
                 let m = findMerge(element.merges, r: r, c: c)
@@ -502,13 +508,13 @@ public enum CGElementDrawer {
                     guard m.startRow == r && m.startColumn == c else { continue }
                     x1 = colX[c]
                     x2 = colX[min(cols, m.endColumn + 1)]
-                    y1 = rowTops[r]
-                    y2 = rowTops[min(numRows, m.endRow + 1)]
+                    y1 = rowTops[r] - sliceY0
+                    y2 = rowTops[min(numRows, m.endRow + 1)] - sliceY0
                 } else {
                     x1 = colX[c]
                     x2 = colX[c + 1]
-                    y1 = rowTops[r]
-                    y2 = rowTops[r + 1]
+                    y1 = rowTops[r] - sliceY0
+                    y2 = rowTops[r + 1] - sliceY0
                 }
 
                 let cellRect = CGRect(x: x1, y: y1, width: max(1, x2 - x1), height: max(1, y2 - y1))
@@ -631,12 +637,45 @@ public enum CGElementDrawer {
         public let obstacles: [DocxWrapObstacle]
     }
 
+    public struct DocxTableSlice: Sendable, Equatable {
+        public let rowRange: Range<Int>
+        public let originY: CGFloat
+        public let height: CGFloat
+        public let isFirstSlice: Bool
+        public let isLastSlice: Bool
+
+        public init(rowRange: Range<Int>, originY: CGFloat, height: CGFloat, isFirstSlice: Bool, isLastSlice: Bool) {
+            self.rowRange = rowRange
+            self.originY = originY
+            self.height = height
+            self.isFirstSlice = isFirstSlice
+            self.isLastSlice = isLastSlice
+        }
+    }
+
     public struct DocxPageFrame: Sendable {
         public let pageIndex: Int
         public let frame: CGRect
         public let headerPlacements: [DocxBlockPlacement]
         public let bodyIndices: [Int]
         public let footerPlacements: [DocxBlockPlacement]
+        public let tableSlices: [Int: DocxTableSlice]
+
+        public init(
+            pageIndex: Int,
+            frame: CGRect,
+            headerPlacements: [DocxBlockPlacement],
+            bodyIndices: [Int],
+            footerPlacements: [DocxBlockPlacement],
+            tableSlices: [Int: DocxTableSlice] = [:]
+        ) {
+            self.pageIndex = pageIndex
+            self.frame = frame
+            self.headerPlacements = headerPlacements
+            self.bodyIndices = bodyIndices
+            self.footerPlacements = footerPlacements
+            self.tableSlices = tableSlices
+        }
     }
 
     public struct DocxLayoutPlan: Sendable {
@@ -646,6 +685,38 @@ public enum CGElementDrawer {
         public let contentHeight: CGFloat
         public let pageHeight: CGFloat
         public let pages: [DocxPageFrame]
+        public let tableSlicesByPlacement: [Int: [DocxTableSlice]]
+
+        public init(
+            placements: [DocxBlockPlacement],
+            zOrder: [Int],
+            yOffsets: [CGFloat],
+            contentHeight: CGFloat,
+            pageHeight: CGFloat,
+            pages: [DocxPageFrame],
+            tableSlicesByPlacement: [Int: [DocxTableSlice]] = [:]
+        ) {
+            self.placements = placements
+            self.zOrder = zOrder
+            self.yOffsets = yOffsets
+            self.contentHeight = contentHeight
+            self.pageHeight = pageHeight
+            self.pages = pages
+            self.tableSlicesByPlacement = tableSlicesByPlacement
+        }
+
+        /// 返回表格指定行在文档坐标中的顶部 Y 偏移（兼容跨页按行拆分表格）。
+        public func tableRowYOffset(placementIndex: Int, row: Int, fullRowTops: [CGFloat]) -> CGFloat {
+            guard row >= 0, row < fullRowTops.count else {
+                return placements[placementIndex].frame.minY
+            }
+            if let slices = tableSlicesByPlacement[placementIndex] {
+                for slice in slices where slice.rowRange.contains(row) {
+                    return slice.originY + (fullRowTops[row] - fullRowTops[slice.rowRange.lowerBound])
+                }
+            }
+            return placements[placementIndex].frame.minY + fullRowTops[row]
+        }
     }
 
     public static let docxPageGap: CGFloat = 16
@@ -1388,7 +1459,51 @@ public enum CGElementDrawer {
         var pageBehind: [[Int]] = [[]]
         var pageFlow: [[Int]] = [[]]
         var pageFront: [[Int]] = [[]]
+        var pageTableSlices: [[Int: DocxTableSlice]] = [[:]]
+        var tableSlicesByPlacement: [Int: [DocxTableSlice]] = [:]
         var maxBottom: CGFloat = pageH
+        let outlineBlockIndices = Set(doc.outline.map { Int($0.blockIndex) })
+
+        func safeTableCutIndices(merges: [OfficeCellRange], numRows: Int) -> [Int] {
+            var cuts: [Int] = []
+            for r in 1..<numRows {
+                let blocked = merges.contains { $0.startRow < r && $0.endRow >= r }
+                if !blocked {
+                    cuts.append(r)
+                }
+            }
+            cuts.append(numRows)
+            return cuts
+        }
+
+        func estimateNextBlockKeepHeight(after bodyIndex: Int) -> CGFloat {
+            let nextIdx = bodyIndex + 1
+            guard nextIdx < doc.blocks.count else { return 0 }
+            let nextBlock = doc.blocks[nextIdx]
+            guard nextBlock.wrapMode == .inline else { return 0 }
+            let nextW: CGFloat = nextBlock.width > 0 ? min(availW, nextBlock.width) : availW
+            if nextBlock.type == .table && !nextBlock.rows.isEmpty {
+                var tbl = nextBlock
+                tbl.width = nextW
+                let geom = computeTableGeometry(element: tbl)
+                let keepRows = min(2, nextBlock.rows.count)
+                return min(100, geom.rowTops[keepRows])
+            }
+            if nextBlock.height > 0 {
+                let scaled = (nextBlock.width > availW && nextBlock.width > 0) ? nextBlock.height * (nextW / nextBlock.width) : nextBlock.height
+                return min(72, scaled)
+            }
+            if !nextBlock.paragraphs.isEmpty {
+                let padding = max(0, nextBlock.padding)
+                let h = measureParagraphsHeight(
+                    nextBlock.paragraphs,
+                    availableWidth: max(1, nextW - padding * 2),
+                    wrap: resolveDocxTextWrap(for: nextBlock, isFloating: false)
+                ) + max(8, padding * 2)
+                return min(60, h)
+            }
+            return 0
+        }
 
         func advancePage() {
             if !activeObstacles.isEmpty {
@@ -1401,10 +1516,11 @@ public enum CGElementDrawer {
             pageBehind.append([])
             pageFlow.append([])
             pageFront.append([])
+            pageTableSlices.append([:])
         }
 
         var globalIndex = doc.headerBlocks.count
-        for block in doc.blocks {
+        for (bodyIndex, block) in doc.blocks.enumerated() {
             let isFloating = block.wrapMode != .inline
             if let limitY = maxHeight, !isFloating && curY >= limitY - 16 {
                 break
@@ -1590,7 +1706,97 @@ public enum CGElementDrawer {
                 }
 
                 var (finalH, localObstacles) = measureInlineBlock(at: curY, obstacles: activeObstacles)
-                if pageHasBody && (curY - pageOriginY) + finalH > contentBottomRel {
+                let remainingOnPage = (pageOriginY + contentBottomRel) - curY
+
+                // 跨页表格按安全行边界拆分，绝不在单行内部硬截断，也不把整张长表盲目推到下一页留大白。
+                if block.type == .table && !block.rows.isEmpty && block.rows.count > 1 && finalH > remainingOnPage {
+                    var tbl = block
+                    tbl.width = elW
+                    let geom = computeTableGeometry(element: tbl)
+                    let numRows = block.rows.count
+                    let cuts = safeTableCutIndices(merges: block.merges, numRows: numRows)
+
+                    let placementIdx = placements.count
+                    var firstSliceFrame: CGRect? = nil
+                    var slices: [DocxTableSlice] = []
+                    var startRow = 0
+                    let minFirstChunkEnd = cuts.first(where: { $0 >= min(2, numRows) }) ?? cuts[0]
+
+                    while startRow < numRows {
+                        if let limitY = maxHeight, curY >= limitY - 16 {
+                            break
+                        }
+                        let availNow = (pageOriginY + contentBottomRel) - curY
+                        let rowY0 = geom.rowTops[startRow]
+                        // 当前页已有内容且连「表头 + 首行」都放不下时，先整块换页
+                        if startRow == 0 && pageHasBody {
+                            let minH = geom.rowTops[minFirstChunkEnd] - rowY0
+                            if minH > availNow {
+                                advancePage()
+                                continue
+                            }
+                        }
+                        var chosenEnd: Int? = nil
+                        for cut in cuts where cut > startRow {
+                            let h = geom.rowTops[cut] - rowY0
+                            if h <= availNow {
+                                chosenEnd = cut
+                            } else {
+                                break
+                            }
+                        }
+                        let endRow: Int
+                        if let chosenEnd {
+                            endRow = chosenEnd
+                        } else if pageHasBody {
+                            advancePage()
+                            continue
+                        } else {
+                            // 单个不可拆分的合并组或超高行超过整页高度时，按最小安全边界推进避免死循环
+                            endRow = cuts.first(where: { $0 > startRow }) ?? numRows
+                        }
+                        let sliceH = geom.rowTops[endRow] - rowY0
+                        let slice = DocxTableSlice(
+                            rowRange: startRow..<endRow,
+                            originY: curY,
+                            height: sliceH,
+                            isFirstSlice: startRow == 0,
+                            isLastSlice: endRow == numRows
+                        )
+                        if firstSliceFrame == nil {
+                            firstSliceFrame = CGRect(x: blockX, y: curY, width: elW, height: finalH)
+                        }
+                        slices.append(slice)
+                        pageTableSlices[pageIdx][placementIdx] = slice
+                        pageFlow[pageIdx].append(placementIdx)
+                        pageHasBody = true
+                        curY += sliceH + 8
+                        maxBottom = max(maxBottom, curY)
+                        startRow = endRow
+                        if startRow < numRows {
+                            advancePage()
+                        }
+                    }
+
+                    if let frame = firstSliceFrame {
+                        placements.append(DocxBlockPlacement(
+                            elementIndex: globalIndex,
+                            element: block,
+                            frame: frame,
+                            isFloating: false,
+                            behindDoc: false,
+                            obstacles: []
+                        ))
+                        flowIndices.append(placementIdx)
+                        tableSlicesByPlacement[placementIdx] = slices
+                    }
+                    globalIndex += 1
+                    continue
+                }
+
+                // 标题与后续块首部同页保护（keep-with-next），避免标题孤零零留在页尾
+                let keepNextH = outlineBlockIndices.contains(bodyIndex) ? estimateNextBlockKeepHeight(after: bodyIndex) : 0
+                if pageHasBody && (curY - pageOriginY) + finalH + keepNextH > contentBottomRel {
                     advancePage()
                     if let limitY = maxHeight, curY >= limitY - 16 {
                         break
@@ -1643,7 +1849,8 @@ public enum CGElementDrawer {
                 frame: pageFrame,
                 headerPlacements: headers,
                 bodyIndices: bodyOrdered,
-                footerPlacements: footers
+                footerPlacements: footers,
+                tableSlices: pageTableSlices[p]
             ))
         }
 
@@ -1657,27 +1864,32 @@ public enum CGElementDrawer {
             yOffsets: placements.map { $0.frame.minY },
             contentHeight: totalHeight,
             pageHeight: pageH,
-            pages: pages
+            pages: pages,
+            tableSlicesByPlacement: tableSlicesByPlacement
         )
     }
 
     public static func drawDocxPlacement(
         in ctx: CGContext,
         placement: DocxBlockPlacement,
-        images: [String: CGImage]
+        images: [String: CGImage],
+        tableSlice: DocxTableSlice? = nil
     ) {
         var el = placement.element
         el.x = 0
         el.y = 0
         el.width = placement.frame.width
-        el.height = placement.frame.height
+        el.height = tableSlice?.height ?? placement.frame.height
         if !placement.isFloating && el.type == .text {
             el.textWrap = resolveDocxTextWrap(for: placement.element, isFloating: false)
         }
 
         ctx.saveGState()
-        ctx.translateBy(x: placement.frame.minX, y: placement.frame.minY)
-        if el.type == .text && !placement.obstacles.isEmpty {
+        let drawY = tableSlice?.originY ?? placement.frame.minY
+        ctx.translateBy(x: placement.frame.minX, y: drawY)
+        if let tableSlice, el.type == .table && !el.rows.isEmpty {
+            drawTable(in: ctx, element: el, images: images, rowRange: tableSlice.rowRange)
+        } else if el.type == .text && !placement.obstacles.isEmpty {
             if el.transform.count >= 6 {
                 let m = el.transform
                 ctx.concatenate(CGAffineTransform(a: m[0], b: m[1], c: m[2], d: m[3], tx: m[4], ty: m[5]))
@@ -1750,7 +1962,8 @@ public enum CGElementDrawer {
                     cellHeight: cellH,
                     contentHeight: contentHeight
                 )
-                let cellOrigin = CGPoint(x: cellX + pad.left, y: blockOriginY + rowTops[anchorR] + vOffset)
+                let rowOriginY = plan.tableRowYOffset(placementIndex: match.elementIndex, row: anchorR, fullRowTops: rowTops)
+                let cellOrigin = CGPoint(x: cellX + pad.left, y: rowOriginY + vOffset)
                 return charHighlightRects(
                     paragraphs: cellParas,
                     targetParagraphIndex: match.paragraphIndex,

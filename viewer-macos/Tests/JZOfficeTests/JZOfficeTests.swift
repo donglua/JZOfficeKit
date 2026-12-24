@@ -4299,6 +4299,138 @@ struct JZOfficeTests {
         let pdfDoc = try #require(CGPDFDocument(pdfURL as CFURL))
         #expect(pdfDoc.numberOfPages == 2, "DOCX 2 页文档导出 PDF 应为 2 页，实际 \(pdfDoc.numberOfPages)")
     }
+
+    @Test("DOCX 跨页表格按安全行边界拆分，高亮与文本选区在续页坐标严格对齐")
+    func docxTableSplitsBySafeRowBoundary() throws {
+        // 构造一个带 14 行、每行约 48pt 的表格，并包含一组第 5~6 行纵向合并，验证不会从合并组中间切断
+        var rowsJSON: [String] = []
+        for r in 0..<14 {
+            let text = r == 0 ? "Header" : "Row\(r)Content"
+            rowsJSON.append("""
+            [
+              [{"runs": [{"text": "\(text)", "size": 11}]}],
+              [{"runs": [{"text": "Detail \(r)", "size": 11}]}]
+            ]
+            """)
+        }
+        let heights = Array(repeating: "48", count: 14).joined(separator: ",")
+        let json = """
+        {
+          "schemaVersion": 9,
+          "kind": "DOCX",
+          "width": 595,
+          "pageHeight": 400,
+          "marginTop": 40,
+          "marginBottom": 40,
+          "marginLeft": 40,
+          "marginRight": 40,
+          "pages": [],
+          "sheets": [],
+          "cellStyles": [],
+          "warnings": [],
+          "blocks": [
+            {
+              "type": "TABLE",
+              "width": 515,
+              "height": 0,
+              "columnWidths": [120, 395],
+              "rowHeights": [\(heights)],
+              "merges": [
+                {"startRow": 5, "startColumn": 0, "endRow": 6, "endColumn": 0}
+              ],
+              "rows": [\(rowsJSON.joined(separator: ","))]
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+
+        let doc = try JSONDecoder().decode(OfficeDocument.self, from: json)
+        let plan = CGElementDrawer.layoutDocxBlocks(in: doc)
+        #expect(plan.pages.count >= 2, "长表格应跨页拆分为多页，实际 \(plan.pages.count)")
+
+        let slices = try #require(plan.tableSlicesByPlacement[0])
+        #expect(slices.count == plan.pages.count)
+        #expect(slices.first?.isFirstSlice == true)
+        #expect(slices.last?.isLastSlice == true)
+        #expect(slices.first?.rowRange.lowerBound == 0)
+        #expect(slices.last?.rowRange.upperBound == 14)
+
+        // 合并组 (5..=6) 必须完整落在同一个切片内，不得从中间劈开
+        let sliceContainingRow5 = try #require(slices.first(where: { $0.rowRange.contains(5) }))
+        #expect(sliceContainingRow5.rowRange.contains(6), "纵向合并组 (5..=6) 不得跨页拆断")
+
+        // 续页第 12 行的检索高亮与文本选区必须落在对应切片页内
+        let contSlice = try #require(slices.first(where: { $0.rowRange.contains(12) }))
+        let match = OfficeSearchMatch(
+            pageIndex: 0,
+            elementIndex: 0,
+            paragraphIndex: 0,
+            row: 12,
+            column: 0,
+            startChar: 0,
+            endChar: 5,
+            snippet: "Row12"
+        )
+        let rects = CGElementDrawer.computeHighlightRects(for: match, in: doc, docxPlan: plan)
+        #expect(!rects.isEmpty)
+        #expect(rects[0].minY >= contSlice.originY && rects[0].maxY <= contSlice.originY + contSlice.height + 1)
+
+        let textLayout = DocumentTextLayout.build(from: doc)
+        let row12Block = try #require(textLayout.blocks.first(where: { $0.fullText == "Row12Content" }))
+        #expect(abs(row12Block.bounds.minY - rects[0].minY) < 4.0)
+    }
+
+    @Test("DOCX 标题在页尾空间不足时随下一块一起换页，避免孤立标题")
+    func docxHeadingKeepWithNextAvoidsOrphan() throws {
+        // 页面内容区高 320pt（400 - 40 - 40），先放一个 265pt 块，再放标题和正文段落
+        let json = """
+        {
+          "schemaVersion": 9,
+          "kind": "DOCX",
+          "width": 595,
+          "pageHeight": 400,
+          "marginTop": 40,
+          "marginBottom": 40,
+          "marginLeft": 40,
+          "marginRight": 40,
+          "pages": [],
+          "sheets": [],
+          "cellStyles": [],
+          "warnings": [],
+          "outline": [
+            {"title": "第二节", "level": 2, "blockIndex": 1}
+          ],
+          "blocks": [
+            {
+              "type": "RECT",
+              "width": 515,
+              "height": 265,
+              "padding": 0
+            },
+            {
+              "type": "TEXT",
+              "width": 515,
+              "height": 0,
+              "padding": 0,
+              "paragraphs": [{"runs": [{"text": "第二节", "size": 16, "bold": true}]}]
+            },
+            {
+              "type": "TEXT",
+              "width": 515,
+              "height": 0,
+              "padding": 0,
+              "paragraphs": [{"runs": [{"text": "这是紧跟标题的正文段落，应与标题保持在同一页。", "size": 12}]}]
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+
+        let doc = try JSONDecoder().decode(OfficeDocument.self, from: json)
+        let plan = CGElementDrawer.layoutDocxBlocks(in: doc)
+        #expect(plan.pages.count == 2)
+        #expect(plan.pages[0].bodyIndices == [0], "第一页只应包含占位块，标题不应孤立留在页尾")
+        #expect(plan.pages[1].bodyIndices == [1, 2], "标题应与下一段同处第二页")
+    }
 }
 
 /// ZIP 固件构造用的小端追加助手：ZIP 头部字段全部是小端定长整数。

@@ -86,7 +86,12 @@ public enum OfficeExporter {
                     CGElementDrawer.drawDocxPlacement(in: pdfCtx, placement: header, images: cache)
                 }
                 for idx in page.bodyIndices {
-                    CGElementDrawer.drawDocxPlacement(in: pdfCtx, placement: plan.placements[idx], images: cache)
+                    CGElementDrawer.drawDocxPlacement(
+                        in: pdfCtx,
+                        placement: plan.placements[idx],
+                        images: cache,
+                        tableSlice: page.tableSlices[idx]
+                    )
                 }
                 for footer in page.footerPlacements {
                     CGElementDrawer.drawDocxPlacement(in: pdfCtx, placement: footer, images: cache)

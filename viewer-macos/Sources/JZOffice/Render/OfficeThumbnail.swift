@@ -169,7 +169,12 @@ public enum OfficeThumbnail {
                 CGElementDrawer.drawDocxPlacement(in: ctx, placement: header, images: cache)
             }
             for idx in targetPage.bodyIndices {
-                CGElementDrawer.drawDocxPlacement(in: ctx, placement: plan.placements[idx], images: cache)
+                CGElementDrawer.drawDocxPlacement(
+                    in: ctx,
+                    placement: plan.placements[idx],
+                    images: cache,
+                    tableSlice: targetPage.tableSlices[idx]
+                )
             }
             for footer in targetPage.footerPlacements {
                 CGElementDrawer.drawDocxPlacement(in: ctx, placement: footer, images: cache)

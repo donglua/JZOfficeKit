@@ -1195,10 +1195,27 @@ final class OfficeDocumentNSView: NSView, NSMenuItemValidation {
                     }
                     for idx in page.bodyIndices {
                         let placement = plan.placements[idx]
-                        if !expandedDocxHitRect(placement).intersects(docVisible) {
+                        let slice = page.tableSlices[idx]
+                        let hitRect: CGRect
+                        if let slice {
+                            hitRect = CGRect(
+                                x: placement.frame.minX,
+                                y: slice.originY,
+                                width: placement.frame.width,
+                                height: slice.height
+                            )
+                        } else {
+                            hitRect = expandedDocxHitRect(placement)
+                        }
+                        if !hitRect.intersects(docVisible) {
                             continue
                         }
-                        CGElementDrawer.drawDocxPlacement(in: ctx, placement: placement, images: activeImages)
+                        CGElementDrawer.drawDocxPlacement(
+                            in: ctx,
+                            placement: placement,
+                            images: activeImages,
+                            tableSlice: slice
+                        )
                     }
                     for footer in page.footerPlacements {
                         CGElementDrawer.drawDocxPlacement(in: ctx, placement: footer, images: activeImages)

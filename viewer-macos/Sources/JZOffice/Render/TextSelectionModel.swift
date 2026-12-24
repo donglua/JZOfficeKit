@@ -155,7 +155,7 @@ public final class DocumentTextLayout: @unchecked Sendable {
         switch document.kind {
         case .docx:
             let plan = CGElementDrawer.layoutDocxBlocks(in: document)
-            for placement in plan.placements {
+            for (placementIdx, placement) in plan.placements.enumerated() {
                 var positioned = placement.element
                 positioned.x = 0
                 positioned.y = 0
@@ -178,7 +178,13 @@ public final class DocumentTextLayout: @unchecked Sendable {
                 positioned.transform = [combined.a, combined.b, combined.c, combined.d, combined.tx, combined.ty]
 
                 if positioned.type == .table && !positioned.rows.isEmpty {
-                    let tableBlocks = buildTableBlocks(element: positioned, baseIndex: blockIdx)
+                    let slices = plan.tableSlicesByPlacement[placementIdx]
+                    let tableBlocks = buildTableBlocks(
+                        element: positioned,
+                        baseIndex: blockIdx,
+                        tableOriginY: placement.frame.minY,
+                        tableSlices: slices
+                    )
                     blocks.append(contentsOf: tableBlocks)
                     blockIdx += tableBlocks.count
                 } else if !positioned.paragraphs.isEmpty {
@@ -436,7 +442,9 @@ public final class DocumentTextLayout: @unchecked Sendable {
 
     private static func buildTableBlocks(
         element: OfficeElement,
-        baseIndex: Int
+        baseIndex: Int,
+        tableOriginY: CGFloat = 0,
+        tableSlices: [CGElementDrawer.DocxTableSlice]? = nil
     ) -> [TextBlockLayout] {
         let rows = element.rows
         let geom = CGElementDrawer.computeTableGeometry(element: element)
@@ -458,6 +466,12 @@ public final class DocumentTextLayout: @unchecked Sendable {
         }
 
         for (r, row) in rows.enumerated() {
+            let rowDeltaY: CGFloat
+            if let tableSlices, let slice = tableSlices.first(where: { $0.rowRange.contains(r) }) {
+                rowDeltaY = (slice.originY - tableOriginY) - rowTops[slice.rowRange.lowerBound]
+            } else {
+                rowDeltaY = 0
+            }
             for c in 0..<cols {
                 let m = CGElementDrawer.findMerge(element.merges, r: r, c: c)
                 if let m, (m.startRow != r || m.startColumn != c) {
@@ -465,8 +479,8 @@ public final class DocumentTextLayout: @unchecked Sendable {
                 }
                 let x1 = colX[c]
                 let x2 = m != nil ? colX[min(cols, m!.endColumn + 1)] : colX[c + 1]
-                let y1 = rowTops[r]
-                let y2 = m != nil ? rowTops[min(numRows, m!.endRow + 1)] : rowTops[r + 1]
+                let y1 = rowTops[r] + rowDeltaY
+                let y2 = (m != nil ? rowTops[min(numRows, m!.endRow + 1)] : rowTops[r + 1]) + rowDeltaY
                 let cellW = max(1, x2 - x1)
                 let cellH = max(1, y2 - y1)
                 let cellParas = c < row.count ? row[c] : []
