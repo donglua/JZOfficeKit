@@ -312,3 +312,99 @@ fn docx_table_autofits_equal_grid_by_content_but_respects_fixed_layout() -> Test
     );
     Ok(())
 }
+
+#[test]
+fn docx_table_supports_mixed_dxa_and_pct_column_widths() -> TestResult {
+    let body = r#"
+<w:tbl>
+  <w:tr>
+    <w:tc>
+      <w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>
+      <w:p><w:r><w:t>DXA</w:t></w:r></w:p>
+    </w:tc>
+    <w:tc>
+      <w:tcPr><w:tcW w:w="2500" w:type="pct"/></w:tcPr>
+      <w:p><w:r><w:t>PCT</w:t></w:r></w:p>
+    </w:tc>
+  </w:tr>
+</w:tbl>
+"#;
+    let doc = parse_reader(Cursor::new(archive(&table_parts(body))?))?;
+    let table = &doc.blocks[0];
+    // flow_width = (12240 - 1440 - 1440) / 20 = 468pt; 2000 dxa = 100pt, 2500/5000 = 50% = 234pt
+    let expected_ratio = 234.0 / 100.0;
+    let actual_ratio = table.column_widths[1] / table.column_widths[0];
+    assert!(
+        (actual_ratio - expected_ratio).abs() < 0.05,
+        "expected mixed dxa/pct ratio ~{expected_ratio}, got {actual_ratio} ({:?})",
+        table.column_widths
+    );
+    Ok(())
+}
+
+#[test]
+fn docx_table_pure_pct_and_pure_dxa_regression() -> TestResult {
+    let pct_body = r#"
+<w:tbl>
+  <w:tr>
+    <w:tc><w:tcPr><w:tcW w:w="1000" w:type="pct"/></w:tcPr><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>
+    <w:tc><w:tcPr><w:tcW w:w="4000" w:type="pct"/></w:tcPr><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc>
+  </w:tr>
+</w:tbl>
+"#;
+    let pct_doc = parse_reader(Cursor::new(archive(&table_parts(pct_body))?))?;
+    let pct_tbl = &pct_doc.blocks[0];
+    let pct_ratio = pct_tbl.column_widths[1] / pct_tbl.column_widths[0];
+    assert!(
+        (pct_ratio - 4.0).abs() < 0.05,
+        "expected pure-pct ratio ~4.0, got {pct_ratio} ({:?})",
+        pct_tbl.column_widths
+    );
+
+    let dxa_body = r#"
+<w:tbl>
+  <w:tr>
+    <w:tc><w:tcPr><w:tcW w:w="1500" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>
+    <w:tc><w:tcPr><w:tcW w:w="4500" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc>
+  </w:tr>
+</w:tbl>
+"#;
+    let dxa_doc = parse_reader(Cursor::new(archive(&table_parts(dxa_body))?))?;
+    let dxa_tbl = &dxa_doc.blocks[0];
+    let dxa_ratio = dxa_tbl.column_widths[1] / dxa_tbl.column_widths[0];
+    assert!(
+        (dxa_ratio - 3.0).abs() < 0.05,
+        "expected pure-dxa ratio ~3.0, got {dxa_ratio} ({:?})",
+        dxa_tbl.column_widths
+    );
+    Ok(())
+}
+
+#[test]
+fn docx_table_cell_margin_nil_overrides_default_to_zero() -> TestResult {
+    let body = r#"
+<w:tbl>
+  <w:tblPr>
+    <w:tblCellMar>
+      <w:top w:w="120" w:type="dxa"/>
+      <w:right w:w="160" w:type="dxa"/>
+      <w:bottom w:w="120" w:type="dxa"/>
+      <w:left w:w="160" w:type="dxa"/>
+    </w:tblCellMar>
+  </w:tblPr>
+  <w:tr>
+    <w:tc>
+      <w:tcPr>
+        <w:tcMar><w:left w:type="nil"/></w:tcMar>
+      </w:tcPr>
+      <w:p><w:r><w:t>Cell</w:t></w:r></w:p>
+    </w:tc>
+  </w:tr>
+</w:tbl>
+"#;
+    let doc = parse_reader(Cursor::new(archive(&table_parts(body))?))?;
+    let table = &doc.blocks[0];
+    assert_eq!(table.cell_paddings.len(), 1);
+    assert_eq!(table.cell_paddings[0][0], [6.0, 8.0, 6.0, 0.0]);
+    Ok(())
+}

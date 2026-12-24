@@ -244,11 +244,10 @@ impl Parser<'_> {
         let count = u16::try_from(col_count_final)
             .map_err(|_| Error::Limit("DOCX table exceeds 32 columns"))?;
         let available = self.flow_width();
-        let all_dxa_unset = table.column_widths.iter().all(|&w| w <= 0.0);
         let any_pct = column_pcts.iter().any(|&p| p > 0.0);
-        if all_dxa_unset && any_pct {
+        if any_pct {
             for (width, &pct) in table.column_widths.iter_mut().zip(&column_pcts) {
-                if pct > 0.0 {
+                if *width <= 0.0 && pct > 0.0 {
                     *width = available * pct;
                 }
             }
@@ -412,11 +411,16 @@ fn apply_cell_margins(target: &mut [f32; 4], node: &Node) -> bool {
     ] {
         let edge = node
             .child(names[1])
-            .filter(|n| n.name == names[1] && !n.attr("w").is_empty())
+            .filter(|n| !n.attr("w").is_empty() || n.attr("type") == "nil")
             .or_else(|| node.child(names[0]));
         let Some(edge) = edge else {
             continue;
         };
+        if edge.attr("type") == "nil" {
+            target[slot] = 0.0;
+            changed = true;
+            continue;
+        }
         let raw = edge.attr("w");
         if raw.is_empty() {
             continue;
