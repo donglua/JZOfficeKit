@@ -14,14 +14,14 @@
 
 ## 产物体积
 
-以下为 `0.20.0` Release 构建产物的实际大小（1 KiB = 1024 字节）：
+以下为 `0.21.0` Release 构建产物的实际大小（1 KiB = 1024 字节）：
 
 | 平台 | 产物 | 文件大小 | 说明 |
 | --- | --- | --- | --- |
-| Android | `viewer-0.20.0.aar` | **约 1303 KiB** | DOCX / PPTX / XLSX / CSV / TSV 核心预览，含 `arm64-v8a` 与 `armeabi-v7a` |
-| Android | `viewer-online-0.20.0.aar` | **约 22.2 KiB** | 可选的在线下载与缓存模块，配合 `viewer` 使用，零额外网络库依赖 |
-| HarmonyOS | `jzdy-office-0.20.0.har` | **约 1584 KiB** | 鸿蒙 NEXT 核心预览 HAR（`@jzdy/office`），含 `arm64-v8a` 与 `x86_64` |
-| macOS | `CJZOffice-0.20.0.xcframework.zip` | **约 2.1 MiB** | macOS 原生核心 XCFramework，含 `arm64`（Apple Silicon）与 `x86_64`（Intel）双架构静态库 |
+| Android | `viewer-0.21.0.aar` | **约 1311 KiB** | DOCX / PPTX / XLSX / CSV / TSV 核心预览，含 `arm64-v8a` 与 `armeabi-v7a` |
+| Android | `viewer-online-0.21.0.aar` | **约 22.2 KiB** | 可选的在线下载与缓存模块，配合 `viewer` 使用，零额外网络库依赖 |
+| HarmonyOS | `jzdy-office-0.21.0.har` | **约 1597 KiB** | 鸿蒙 NEXT 核心预览 HAR（`@jzdy/office`），含 `arm64-v8a` 与 `x86_64` |
+| macOS | `CJZOffice-0.21.0.xcframework.zip` | **约 12.0 MiB** | macOS 原生核心 XCFramework，含 `arm64`（Apple Silicon）与 `x86_64`（Intel）双架构静态库 |
 
 产物均不打包字体或演示样例。实际接入后的应用体积增量受 ABI 过滤、R8/混淆及打包配置影响。
 

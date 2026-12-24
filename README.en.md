@@ -14,14 +14,14 @@ The latest version is **0.21.0**. See the [CHANGELOG](CHANGELOG.md) (Chinese) fo
 
 ## Artifact Size
 
-Actual sizes of the `0.20.0` release artifacts (1 KiB = 1024 bytes):
+Actual sizes of the `0.21.0` release artifacts (1 KiB = 1024 bytes):
 
 | Platform | Artifact | Size | Description |
 | --- | --- | --- | --- |
-| Android | `viewer-0.20.0.aar` | **~1303 KiB** | Core DOCX / PPTX / XLSX / CSV / TSV preview, includes `arm64-v8a` and `armeabi-v7a` |
-| Android | `viewer-online-0.20.0.aar` | **~22.2 KiB** | Optional online download and cache module used with `viewer`, no extra networking dependency |
-| HarmonyOS | `jzdy-office-0.20.0.har` | **~1584 KiB** | Core preview HAR for HarmonyOS NEXT (`@jzdy/office`), includes `arm64-v8a` and `x86_64` |
-| macOS | `CJZOffice-0.20.0.xcframework.zip` | **~2.1 MiB** | macOS native core XCFramework, includes universal `arm64` (Apple Silicon) and `x86_64` (Intel) static library |
+| Android | `viewer-0.21.0.aar` | **~1311 KiB** | Core DOCX / PPTX / XLSX / CSV / TSV preview, includes `arm64-v8a` and `armeabi-v7a` |
+| Android | `viewer-online-0.21.0.aar` | **~22.2 KiB** | Optional online download and cache module used with `viewer`, no extra networking dependency |
+| HarmonyOS | `jzdy-office-0.21.0.har` | **~1597 KiB** | Core preview HAR for HarmonyOS NEXT (`@jzdy/office`), includes `arm64-v8a` and `x86_64` |
+| macOS | `CJZOffice-0.21.0.xcframework.zip` | **~12.0 MiB** | macOS native core XCFramework, includes universal `arm64` (Apple Silicon) and `x86_64` (Intel) static library |
 
 No artifact bundles fonts or demo samples. The actual size increase in your app depends on ABI filters, R8/obfuscation and packaging settings.
 
