@@ -1009,6 +1009,7 @@ public enum CGElementDrawer {
 
             let typesetter = CTTypesetterCreateWithAttributedString(attrString as CFAttributedString)
             let totalLen = attrString.length
+            let nsText = attrString.string as NSString
             var startIdx = 0
             var lineIndex = 0
             var paraLines: [LaidOutLine] = []
@@ -1031,7 +1032,6 @@ public enum CGElementDrawer {
                 // CTTypesetterSuggestLineBreak 对 '\n' 并不保证断行（可能跨越换行把两行
                 // 合并成一个 CTLine），因此先按 '\n' 切分行段，段内再按宽度折行；
                 // 与鸿蒙端按 '\n' 切分行段的实现保持一致。
-                let nsText = attrString.string as NSString
                 let breakPos = nsText.range(
                     of: "\n",
                     range: NSRange(location: startIdx, length: totalLen - startIdx)

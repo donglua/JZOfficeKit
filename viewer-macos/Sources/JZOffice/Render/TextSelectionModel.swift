@@ -294,6 +294,7 @@ public final class DocumentTextLayout: @unchecked Sendable {
             let defaultSize = para.runs.first?.size ?? 12
             let estLineH = CGElementDrawer.computeLineHeight(para: para, naturalHeight: max(10, defaultSize * 1.2))
             let totalLen = attrString.length
+            let nsText = attrString.string as NSString
             guard totalLen > 0 else {
                 let h = CGElementDrawer.computeLineHeight(para: para, naturalHeight: defaultSize * 1.2)
                 flowY += h + paraAfter
@@ -321,7 +322,6 @@ public final class DocumentTextLayout: @unchecked Sendable {
 
                 // 与 CGElementDrawer.layoutParagraphs 相同的显式换行切分：
                 // 断行不得跨越 '\n'（源自 `<w:br/>`），保证选区几何与渲染逐行一致。
-                let nsText = attrString.string as NSString
                 let breakPos = nsText.range(
                     of: "\n",
                     range: NSRange(location: startIdx, length: totalLen - startIdx)
