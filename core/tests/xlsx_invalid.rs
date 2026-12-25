@@ -1,6 +1,6 @@
 pub mod support;
 
-use jz_office_core::{parse_reader, Error};
+use jz_office_core::{parse_reader, Error, LimitError, LimitKind};
 use std::io::Cursor;
 use support::{
     package::{archive, replace, Parts, TestResult},
@@ -43,16 +43,41 @@ fn rejects_malformed_coordinates_and_duplicate_cells() -> TestResult {
 
 #[test]
 fn rejects_out_of_range_coordinates_and_dimensions() -> TestResult {
-    for body in [
-        r#"<sheetData><row r="10001"/></sheetData>"#,
-        r#"<sheetData><row r="1"><c r="IW1"/></row></sheetData>"#,
-        r#"<cols><col min="1" max="257"/></cols>"#,
-        r#"<mergeCells><mergeCell ref="A1:A10001"/></mergeCells>"#,
+    // 坐标越界即工作表行/列限额超限，0.22 起返回类型化的 LimitExceeded
+    for (body, kind, limit, actual) in [
+        (
+            r#"<sheetData><row r="10001"/></sheetData>"#,
+            LimitKind::SheetRows,
+            10_000,
+            10_001,
+        ),
+        (
+            r#"<sheetData><row r="1"><c r="IW1"/></row></sheetData>"#,
+            LimitKind::SheetColumns,
+            256,
+            257,
+        ),
+        (
+            r#"<cols><col min="1" max="257"/></cols>"#,
+            LimitKind::SheetColumns,
+            256,
+            257,
+        ),
+        (
+            r#"<mergeCells><mergeCell ref="A1:A10001"/></mergeCells>"#,
+            LimitKind::SheetRows,
+            10_000,
+            10_001,
+        ),
     ] {
         assert!(
             matches!(
                 parse_reader(Cursor::new(archive(&fixture(body))?)),
-                Err(Error::Limit(_))
+                Err(Error::LimitExceeded(LimitError {
+                    kind: actual_kind,
+                    limit: actual_limit,
+                    actual: actual_value,
+                })) if actual_kind == kind && actual_limit == limit && actual_value == actual
             ),
             "{body}"
         );
