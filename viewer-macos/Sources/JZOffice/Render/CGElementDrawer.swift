@@ -746,6 +746,9 @@ public enum CGElementDrawer {
         let isParagraphStart: Bool
         let isParagraphEnd: Bool
         let paragraphHeight: CGFloat
+        /// 该行由显式换行符 '\n'（源自 `<w:br/>`）终止，而非排版宽度折行。
+        /// 这类行在两端对齐段落中不得被拉伸（与段落末行同等对待）。
+        let endsWithExplicitBreak: Bool
     }
 
     internal static func resolveLineIndents(
@@ -910,7 +913,7 @@ public enum CGElementDrawer {
             }
 
             let drawLine: CTLine
-            if line.alignment == 3 && !line.isLast, let justified = CTLineCreateJustifiedLine(line.ctLine, 1.0, Double(lineAvailW)) {
+            if line.alignment == 3 && !line.isLast && !line.endsWithExplicitBreak, let justified = CTLineCreateJustifiedLine(line.ctLine, 1.0, Double(lineAvailW)) {
                 drawLine = justified
             } else {
                 drawLine = line.ctLine
@@ -997,7 +1000,8 @@ public enum CGElementDrawer {
                     borderWidth: para.borderWidth,
                     isParagraphStart: true,
                     isParagraphEnd: true,
-                    paragraphHeight: h
+                    paragraphHeight: h,
+                    endsWithExplicitBreak: false
                 ))
                 flowY += h + paraAfter
                 continue
@@ -1022,21 +1026,99 @@ public enum CGElementDrawer {
                     obstacles: obstacles
                 )
                 let limitW = wrap ? Double(max(min(availableWidth, 8), availableWidth - leftInd - rightInd)) : 1_000_000.0
-                let count = max(1, CTTypesetterSuggestLineBreak(typesetter, startIdx, limitW))
+
+                // 显式换行边界：core 把 `<w:br/>` 转成独立的 "\n" Run，断行必须以它为界。
+                // CTTypesetterSuggestLineBreak 对 '\n' 并不保证断行（可能跨越换行把两行
+                // 合并成一个 CTLine），因此先按 '\n' 切分行段，段内再按宽度折行；
+                // 与鸿蒙端按 '\n' 切分行段的实现保持一致。
+                let nsText = attrString.string as NSString
+                let breakPos = nsText.range(
+                    of: "\n",
+                    range: NSRange(location: startIdx, length: totalLen - startIdx)
+                ).location
+                let segmentEnd = breakPos == NSNotFound ? totalLen : breakPos
+                let isFirst = startIdx == 0
+
+                if segmentEnd == startIdx {
+                    // 空行段（连续 '\n'、段首或段尾 '\n'）：以 '\n' 所在位置的字体度量
+                    // 生成空行，字符范围只含该 '\n' 本身，保证字符偏移映射连续。
+                    let attrs = attrString.attributes(at: startIdx, effectiveRange: nil)
+                    let spaceLine = CTLineCreateWithAttributedString(
+                        NSAttributedString(string: " ", attributes: attrs)
+                    )
+                    var a: CGFloat = 0
+                    var d: CGFloat = 0
+                    var l: CGFloat = 0
+                    _ = CTLineGetTypographicBounds(spaceLine, &a, &d, &l)
+                    var extent = a + d
+                    if let font = attrs[.font] as? NSFont {
+                        extent = max(extent, font.ascender - font.descender)
+                    }
+                    let h = computeLineHeight(
+                        para: para,
+                        naturalHeight: max(10, max(a + d + max(0, l), extent))
+                    )
+                    let isLast = (startIdx + 1) >= totalLen
+                    paraLines.append(LaidOutLine(
+                        paraIndex: pIdx,
+                        localCharRange: NSRange(location: startIdx, length: 1),
+                        ctLine: spaceLine,
+                        width: 0,
+                        ascent: a,
+                        descent: d,
+                        height: h,
+                        alignment: para.alignment,
+                        leftIndent: leftInd,
+                        rightIndent: rightInd,
+                        before: isFirst ? paraBefore : 0,
+                        after: isLast ? paraAfter : 0,
+                        isLast: isLast,
+                        paraBackground: para.background,
+                        borderTop: para.borderTop,
+                        borderBottom: para.borderBottom,
+                        borderLeft: para.borderLeft,
+                        borderRight: para.borderRight,
+                        borderWidth: para.borderWidth,
+                        isParagraphStart: isFirst,
+                        isParagraphEnd: isLast,
+                        paragraphHeight: 0,
+                        endsWithExplicitBreak: true
+                    ))
+                    flowY += h
+                    startIdx += 1
+                    lineIndex += 1
+                    continue
+                }
+
+                var count = max(1, CTTypesetterSuggestLineBreak(typesetter, startIdx, limitW))
+                if startIdx + count > segmentEnd {
+                    count = segmentEnd - startIdx
+                }
                 let ctLine = CTTypesetterCreateLine(typesetter, CFRange(location: startIdx, length: count))
 
                 var ascent: CGFloat = 0
                 var descent: CGFloat = 0
                 var leading: CGFloat = 0
                 let w = CGFloat(CTLineGetTypographicBounds(ctLine, &ascent, &descent, &leading))
-                let natural = max(10, ascent + descent + max(0, leading))
+                // 行高下限取行内各 Run 字体的 ascent+descent：行尾带 '\n' 或混排字体时
+                // CTLine 的排版边界可能小于实际字形度量，直接采用会让相邻行字形侵入。
+                var extent = ascent + descent
+                attrString.enumerateAttribute(.font, in: NSRange(location: startIdx, length: count)) { value, _, _ in
+                    if let font = value as? NSFont {
+                        extent = max(extent, font.ascender - font.descender)
+                    }
+                }
+                let natural = max(10, max(ascent + descent + max(0, leading), extent))
                 let lineH = computeLineHeight(para: para, naturalHeight: natural)
 
-                let isFirst = startIdx == 0
-                let isLast = (startIdx + count) >= totalLen
+                // 以显式换行结尾的行：'\n' 计入本行字符范围（保持偏移映射与旧行为一致），
+                // 但 CTLine 本身不含 '\n'；这类行在两端对齐时不得被拉伸。
+                let endsWithBreak = (startIdx + count == segmentEnd) && segmentEnd < totalLen
+                let rangeLen = count + (endsWithBreak ? 1 : 0)
+                let isLast = (startIdx + rangeLen) >= totalLen
                 paraLines.append(LaidOutLine(
                     paraIndex: pIdx,
-                    localCharRange: NSRange(location: startIdx, length: count),
+                    localCharRange: NSRange(location: startIdx, length: rangeLen),
                     ctLine: ctLine,
                     width: w,
                     ascent: ascent,
@@ -1056,10 +1138,11 @@ public enum CGElementDrawer {
                     borderWidth: para.borderWidth,
                     isParagraphStart: isFirst,
                     isParagraphEnd: isLast,
-                    paragraphHeight: 0
+                    paragraphHeight: 0,
+                    endsWithExplicitBreak: endsWithBreak
                 ))
                 flowY += lineH
-                startIdx += count
+                startIdx += rangeLen
                 lineIndex += 1
             }
 
@@ -1088,7 +1171,8 @@ public enum CGElementDrawer {
                     borderWidth: pl.borderWidth,
                     isParagraphStart: i == 0,
                     isParagraphEnd: i == paraLines.count - 1,
-                    paragraphHeight: paraH
+                    paragraphHeight: paraH,
+                    endsWithExplicitBreak: pl.endsWithExplicitBreak
                 ))
             }
         }
@@ -2293,7 +2377,7 @@ public enum CGElementDrawer {
                     }
 
                     let effectiveLine: CTLine
-                    if line.alignment == 3 && !line.isLast,
+                    if line.alignment == 3 && !line.isLast && !line.endsWithExplicitBreak,
                        let justified = CTLineCreateJustifiedLine(line.ctLine, 1.0, Double(lineAvailW)) {
                         effectiveLine = justified
                     } else {

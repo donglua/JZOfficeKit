@@ -260,6 +260,7 @@ public final class DocumentTextLayout: @unchecked Sendable {
             let before: CGFloat
             let after: CGFloat
             let isLast: Bool
+            let endsWithExplicitBreak: Bool
             let localCharRange: NSRange
             let paraBaseOffset: Int
         }
@@ -317,18 +318,80 @@ public final class DocumentTextLayout: @unchecked Sendable {
                     obstacles: obstacles
                 )
                 let limitW = wrap ? Double(max(min(availW, 8), availW - leftInd - rightInd)) : 1_000_000.0
-                let count = max(1, CTTypesetterSuggestLineBreak(typesetter, startIdx, limitW))
+
+                // 与 CGElementDrawer.layoutParagraphs 相同的显式换行切分：
+                // 断行不得跨越 '\n'（源自 `<w:br/>`），保证选区几何与渲染逐行一致。
+                let nsText = attrString.string as NSString
+                let breakPos = nsText.range(
+                    of: "\n",
+                    range: NSRange(location: startIdx, length: totalLen - startIdx)
+                ).location
+                let segmentEnd = breakPos == NSNotFound ? totalLen : breakPos
+                let isFirst = startIdx == 0
+
+                if segmentEnd == startIdx {
+                    // 空行段（连续 '\n'、段首或段尾 '\n'）：以 '\n' 位置的字体度量生成空行
+                    let attrs = attrString.attributes(at: startIdx, effectiveRange: nil)
+                    let spaceLine = CTLineCreateWithAttributedString(
+                        NSAttributedString(string: " ", attributes: attrs)
+                    )
+                    var a: CGFloat = 0
+                    var d: CGFloat = 0
+                    var l: CGFloat = 0
+                    _ = CTLineGetTypographicBounds(spaceLine, &a, &d, &l)
+                    var extent = a + d
+                    if let font = attrs[.font] as? NSFont {
+                        extent = max(extent, font.ascender - font.descender)
+                    }
+                    let h = CGElementDrawer.computeLineHeight(
+                        para: para,
+                        naturalHeight: max(10, max(a + d + max(0, l), extent))
+                    )
+                    let isLast = (startIdx + 1) >= totalLen
+                    rawLines.append(ParaLineData(
+                        ctLine: spaceLine,
+                        width: 0,
+                        ascent: a,
+                        descent: d,
+                        height: h,
+                        alignment: para.alignment,
+                        leftIndent: leftInd,
+                        rightIndent: rightInd,
+                        before: isFirst ? paraBefore : 0,
+                        after: isLast ? paraAfter : 0,
+                        isLast: isLast,
+                        endsWithExplicitBreak: true,
+                        localCharRange: NSRange(location: startIdx, length: 1),
+                        paraBaseOffset: paraBaseOffset
+                    ))
+                    flowY += h
+                    startIdx += 1
+                    lineIndex += 1
+                    continue
+                }
+
+                var count = max(1, CTTypesetterSuggestLineBreak(typesetter, startIdx, limitW))
+                if startIdx + count > segmentEnd {
+                    count = segmentEnd - startIdx
+                }
                 let ctLine = CTTypesetterCreateLine(typesetter, CFRange(location: startIdx, length: count))
 
                 var ascent: CGFloat = 0
                 var descent: CGFloat = 0
                 var leading: CGFloat = 0
                 let w = CGFloat(CTLineGetTypographicBounds(ctLine, &ascent, &descent, &leading))
-                let natural = max(10, ascent + descent + max(0, leading))
+                var extent = ascent + descent
+                attrString.enumerateAttribute(.font, in: NSRange(location: startIdx, length: count)) { value, _, _ in
+                    if let font = value as? NSFont {
+                        extent = max(extent, font.ascender - font.descender)
+                    }
+                }
+                let natural = max(10, max(ascent + descent + max(0, leading), extent))
                 let lineH = CGElementDrawer.computeLineHeight(para: para, naturalHeight: natural)
 
-                let isFirst = startIdx == 0
-                let isLast = (startIdx + count) >= totalLen
+                let endsWithBreak = (startIdx + count == segmentEnd) && segmentEnd < totalLen
+                let rangeLen = count + (endsWithBreak ? 1 : 0)
+                let isLast = (startIdx + rangeLen) >= totalLen
 
                 rawLines.append(ParaLineData(
                     ctLine: ctLine,
@@ -342,12 +405,13 @@ public final class DocumentTextLayout: @unchecked Sendable {
                     before: isFirst ? paraBefore : 0,
                     after: isLast ? paraAfter : 0,
                     isLast: isLast,
-                    localCharRange: NSRange(location: startIdx, length: count),
+                    endsWithExplicitBreak: endsWithBreak,
+                    localCharRange: NSRange(location: startIdx, length: rangeLen),
                     paraBaseOffset: paraBaseOffset
                 ))
 
                 flowY += lineH
-                startIdx += count
+                startIdx += rangeLen
                 lineIndex += 1
             }
 
@@ -387,7 +451,7 @@ public final class DocumentTextLayout: @unchecked Sendable {
 
             let effectiveLine: CTLine
             let effectiveWidth: CGFloat
-            if raw.alignment == 3 && !raw.isLast, let justified = CTLineCreateJustifiedLine(raw.ctLine, 1.0, Double(lineAvailW)) {
+            if raw.alignment == 3 && !raw.isLast && !raw.endsWithExplicitBreak, let justified = CTLineCreateJustifiedLine(raw.ctLine, 1.0, Double(lineAvailW)) {
                 effectiveLine = justified
                 effectiveWidth = lineAvailW
             } else {
