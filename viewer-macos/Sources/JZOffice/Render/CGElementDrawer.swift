@@ -1373,7 +1373,7 @@ public enum CGElementDrawer {
             case 3: blockX = max(0, marginL + availW - elW)
             default: blockX = isFloating ? max(0, min(max(0, docW - elW), block.x)) : marginL
             }
-            let yPos = isFloating ? max(0, curY + block.y) : curY
+            let yPos = isFloating ? max(0, block.anchorVRelative == .page ? block.y : curY + block.y) : curY
             let frame = CGRect(x: blockX, y: yPos, width: elW, height: elH)
             result.append(DocxBlockPlacement(
                 elementIndex: baseElementIndex + offset,
@@ -1389,6 +1389,56 @@ public enum CGElementDrawer {
             maxBottom = max(maxBottom, frame.maxY)
         }
         return (result, maxBottom)
+    }
+
+    private static func resolveCharacterAnchorPoint(
+        in block: OfficeElement,
+        frame: CGRect,
+        charOffset: Int,
+        obstacles: [DocxWrapObstacle]
+    ) -> (x: CGFloat, lineTopY: CGFloat)? {
+        guard block.type == .text, !block.paragraphs.isEmpty else { return nil }
+        let padding = max(0, block.padding)
+        let availableWidth = max(1, frame.width - padding * 2)
+        let wrap = resolveDocxTextWrap(for: block, isFloating: false)
+        let lines = layoutParagraphs(block.paragraphs, availableWidth: availableWidth, wrap: wrap, obstacles: obstacles)
+        guard !lines.isEmpty else { return nil }
+
+        let clampedOffset = max(0, charOffset)
+        var curY = frame.minY + padding
+        var targetLine: LaidOutLine?
+        var targetLineTopY = curY
+        var targetIndex = clampedOffset
+
+        for line in lines where line.paraIndex == 0 {
+            curY += line.before
+            let start = line.localCharRange.location
+            let end = start + line.localCharRange.length
+            targetLine = line
+            targetLineTopY = curY
+            targetIndex = min(clampedOffset, end)
+            if clampedOffset < end || line.isLast {
+                break
+            }
+            curY += line.height + line.after
+        }
+
+        guard let line = targetLine else { return nil }
+        let lineAvailW = max(1, availableWidth - line.leftIndent - line.rightIndent)
+        var lineX = frame.minX + padding + line.leftIndent
+        if line.alignment == 1 {
+            lineX += (lineAvailW - line.width) / 2.0
+        } else if line.alignment == 2 {
+            lineX += lineAvailW - line.width
+        }
+        let drawLine: CTLine
+        if line.alignment == 3 && !line.isLast, let justified = CTLineCreateJustifiedLine(line.ctLine, 1.0, Double(lineAvailW)) {
+            drawLine = justified
+        } else {
+            drawLine = line.ctLine
+        }
+        let offsetX = CGFloat(CTLineGetOffsetForStringIndex(drawLine, targetIndex, nil))
+        return (x: lineX + offsetX, lineTopY: targetLineTopY)
     }
 
     private static func shiftPlacements(_ items: [DocxBlockPlacement], dy: CGFloat) -> [DocxBlockPlacement] {
@@ -1461,6 +1511,7 @@ public enum CGElementDrawer {
         var pageFront: [[Int]] = [[]]
         var pageTableSlices: [[Int: DocxTableSlice]] = [[:]]
         var tableSlicesByPlacement: [Int: [DocxTableSlice]] = [:]
+        var pendingAnchors: [(placementIndex: Int, pageIndex: Int, behindDoc: Bool)] = []
         var maxBottom: CGFloat = pageH
         let outlineBlockIndices = Set(doc.outline.map { Int($0.blockIndex) })
 
@@ -1602,10 +1653,21 @@ public enum CGElementDrawer {
                 case 3:
                     floatX = max(0, marginL + availW - elW)
                 default:
-                    floatX = max(0, min(max(0, docW - elW), block.x))
+                    if block.anchorHRelative == .character {
+                        floatX = max(0, min(max(0, docW - elW), marginL + block.x))
+                    } else {
+                        floatX = max(0, min(max(0, docW - elW), block.x))
+                    }
                 }
 
-                let floatY = max(pageOriginY + contentTopRel, curY + block.y)
+                // page/margin 参照直接相对页顶计算；paragraph/line 参照保留负偏移，仅以当前页顶为下界
+                let rawFloatY: CGFloat
+                if block.anchorVRelative == .page {
+                    rawFloatY = pageOriginY + block.y
+                } else {
+                    rawFloatY = curY + block.y
+                }
+                let floatY = max(pageOriginY, rawFloatY)
                 let placedY: CGFloat
                 if block.wrapMode == .topAndBottom {
                     let clearY = max(curY, maxObstacleBottom(activeObstacles))
@@ -1658,6 +1720,13 @@ public enum CGElementDrawer {
                 } else {
                     frontIndices.append(placementIdx)
                     pageFront[pageIdx].append(placementIdx)
+                }
+                if block.wrapMode == .none && (
+                    block.anchorHRelative == .character
+                    || block.anchorVRelative == .line
+                    || block.y < 0
+                ) {
+                    pendingAnchors.append((placementIndex: placementIdx, pageIndex: pageIdx, behindDoc: block.behindDoc))
                 }
                 pageHasBody = true
                 maxBottom = max(maxBottom, frame.maxY)
@@ -1820,6 +1889,60 @@ public enum CGElementDrawer {
                 ))
                 flowIndices.append(placementIdx)
                 pageFlow[pageIdx].append(placementIdx)
+                if !pendingAnchors.isEmpty && block.type == .text {
+                    for pending in pendingAnchors {
+                        let oldPlacement = placements[pending.placementIndex]
+                        let pEl = oldPlacement.element
+                        let pFrame = oldPlacement.frame
+                        let anchorPt: (x: CGFloat, lineTopY: CGFloat)? = (
+                            pEl.anchorHRelative == .character || pEl.anchorVRelative == .line
+                        ) ? resolveCharacterAnchorPoint(
+                            in: block,
+                            frame: frame,
+                            charOffset: pEl.anchorCharOffset ?? 0,
+                            obstacles: localObstacles
+                        ) : nil
+
+                        let resolvedX: CGFloat
+                        if pEl.horizontalAlign == 0 && pEl.anchorHRelative == .character, let anchorPt {
+                            resolvedX = max(0, min(max(0, docW - pFrame.width), anchorPt.x + pEl.x))
+                        } else {
+                            resolvedX = pFrame.minX
+                        }
+
+                        let resolvedY: CGFloat
+                        switch pEl.anchorVRelative {
+                        case .page:
+                            resolvedY = max(pageOriginY, pageOriginY + pEl.y)
+                        case .line:
+                            let baseY = anchorPt?.lineTopY ?? frame.minY
+                            resolvedY = max(pageOriginY, baseY + pEl.y)
+                        case .paragraph:
+                            resolvedY = max(pageOriginY, frame.minY + pEl.y)
+                        }
+
+                        let updatedFrame = CGRect(x: resolvedX, y: resolvedY, width: pFrame.width, height: pFrame.height)
+                        placements[pending.placementIndex] = DocxBlockPlacement(
+                            elementIndex: oldPlacement.elementIndex,
+                            element: oldPlacement.element,
+                            frame: updatedFrame,
+                            isFloating: true,
+                            behindDoc: oldPlacement.behindDoc,
+                            obstacles: []
+                        )
+                        if pending.pageIndex != pageIdx {
+                            if pending.behindDoc {
+                                pageBehind[pending.pageIndex].removeAll { $0 == pending.placementIndex }
+                                pageBehind[pageIdx].append(pending.placementIndex)
+                            } else {
+                                pageFront[pending.pageIndex].removeAll { $0 == pending.placementIndex }
+                                pageFront[pageIdx].append(pending.placementIndex)
+                            }
+                        }
+                        maxBottom = max(maxBottom, updatedFrame.maxY)
+                    }
+                    pendingAnchors.removeAll()
+                }
                 pageHasBody = true
                 curY += finalH + 8
                 maxBottom = max(maxBottom, curY)

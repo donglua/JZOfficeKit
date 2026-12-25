@@ -39,6 +39,19 @@ public enum OfficeWrapMode: String, Codable, Sendable {
     case none = "NONE"
 }
 
+/// DOCX 浮动锚点水平定位参照模式（对应 core 端 `AnchorHRelative`，保持 schemaVersion = 9 可选字段兼容）
+public enum OfficeAnchorHRelative: String, Codable, Sendable {
+    case page = "PAGE"
+    case character = "CHARACTER"
+}
+
+/// DOCX 浮动锚点垂直定位参照模式（对应 core 端 `AnchorVRelative`，保持 schemaVersion = 9 可选字段兼容）
+public enum OfficeAnchorVRelative: String, Codable, Sendable {
+    case paragraph = "PARAGRAPH"
+    case page = "PAGE"
+    case line = "LINE"
+}
+
 public enum OfficePathCommandOp: String, Codable, Sendable {
     case move = "MOVE"
     case line = "LINE"
@@ -297,6 +310,9 @@ public struct OfficeElement: Codable, Sendable {
     public var distBottom: CGFloat
     public var distLeft: CGFloat
     public var distRight: CGFloat
+    public var anchorHRelative: OfficeAnchorHRelative
+    public var anchorVRelative: OfficeAnchorVRelative
+    public var anchorCharOffset: Int?
     public var link: String?
     public var pageBreakBefore: Bool
 
@@ -306,6 +322,7 @@ public struct OfficeElement: Codable, Sendable {
         case cellValigns, cellBorders, strokeDash
         case rowHeights, cellPaddings
         case wrapMode, horizontalAlign, behindDoc, distTop, distBottom, distLeft, distRight
+        case anchorHRelative, anchorVRelative, anchorCharOffset
         case link, pageBreakBefore
     }
 
@@ -343,6 +360,9 @@ public struct OfficeElement: Codable, Sendable {
         distBottom: CGFloat = 0,
         distLeft: CGFloat = 0,
         distRight: CGFloat = 0,
+        anchorHRelative: OfficeAnchorHRelative = .page,
+        anchorVRelative: OfficeAnchorVRelative = .paragraph,
+        anchorCharOffset: Int? = nil,
         link: String? = nil,
         pageBreakBefore: Bool = false
     ) {
@@ -379,6 +399,9 @@ public struct OfficeElement: Codable, Sendable {
         self.distBottom = distBottom
         self.distLeft = distLeft
         self.distRight = distRight
+        self.anchorHRelative = anchorHRelative
+        self.anchorVRelative = anchorVRelative
+        self.anchorCharOffset = anchorCharOffset
         self.link = link
         self.pageBreakBefore = pageBreakBefore
     }
@@ -424,6 +447,10 @@ public struct OfficeElement: Codable, Sendable {
         self.distBottom = Self.clampWrapDistance(try c.decodeIfPresent(CGFloat.self, forKey: .distBottom))
         self.distLeft = Self.clampWrapDistance(try c.decodeIfPresent(CGFloat.self, forKey: .distLeft))
         self.distRight = Self.clampWrapDistance(try c.decodeIfPresent(CGFloat.self, forKey: .distRight))
+        self.anchorHRelative = (try? c.decodeIfPresent(OfficeAnchorHRelative.self, forKey: .anchorHRelative)) ?? .page
+        self.anchorVRelative = (try? c.decodeIfPresent(OfficeAnchorVRelative.self, forKey: .anchorVRelative)) ?? .paragraph
+        let rawAnchorOffset = try? c.decodeIfPresent(Int.self, forKey: .anchorCharOffset)
+        self.anchorCharOffset = rawAnchorOffset.flatMap { $0 >= 0 ? $0 : nil }
         self.link = try c.decodeIfPresent(String.self, forKey: .link)
         self.pageBreakBefore = try c.decodeIfPresent(Bool.self, forKey: .pageBreakBefore) ?? false
     }
