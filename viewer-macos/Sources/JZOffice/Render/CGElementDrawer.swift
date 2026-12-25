@@ -1362,7 +1362,7 @@ public enum CGElementDrawer {
                 let padding = max(0, block.padding)
                 let availTextW = max(1, elW - padding * 2)
                 let wrap = resolveDocxTextWrap(for: block, isFloating: isFloating)
-                elH = measureParagraphsHeight(block.paragraphs, availableWidth: availTextW, wrap: wrap) + max(8, padding * 2)
+                elH = measureParagraphsHeight(block.paragraphs, availableWidth: availTextW, wrap: wrap) + (block.type == .text ? padding * 2 : max(8, padding * 2))
             } else {
                 elH = 24
             }
@@ -1384,7 +1384,7 @@ public enum CGElementDrawer {
                 obstacles: []
             ))
             if !isFloating {
-                curY += elH + 4
+                curY += elH + (block.type == .text ? 0 : 4)
             }
             maxBottom = max(maxBottom, frame.maxY)
         }
@@ -1550,7 +1550,7 @@ public enum CGElementDrawer {
                     nextBlock.paragraphs,
                     availableWidth: max(1, nextW - padding * 2),
                     wrap: resolveDocxTextWrap(for: nextBlock, isFloating: false)
-                ) + max(8, padding * 2)
+                ) + (nextBlock.type == .text ? padding * 2 : max(8, padding * 2))
                 return min(60, h)
             }
             return 0
@@ -1774,7 +1774,7 @@ public enum CGElementDrawer {
                         availableWidth: availTextW,
                         wrap: wrap,
                         obstacles: localObs
-                    ) + max(8, padding * 2)
+                    ) + (block.type == .text ? padding * 2 : max(8, padding * 2))
                     return (measuredH, localObs)
                 }
 
@@ -1944,7 +1944,8 @@ public enum CGElementDrawer {
                     pendingAnchors.removeAll()
                 }
                 pageHasBody = true
-                curY += finalH + 8
+                // 普通 DOCX 文本块已自带段前/段后距与精确行高，不再额外叠加固定 8pt 段间空隙
+                curY += finalH + (block.type == .text ? 0 : 8)
                 maxBottom = max(maxBottom, curY)
             }
 

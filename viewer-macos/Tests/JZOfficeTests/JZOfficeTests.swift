@@ -4505,7 +4505,7 @@ struct JZOfficeTests {
             {
               "type": "RECT",
               "width": 515,
-              "height": 265,
+              "height": 282,
               "padding": 0
             },
             {
