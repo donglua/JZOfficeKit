@@ -261,7 +261,7 @@ fn compile_picture(
     shape: &Node,
     bounds: Bounds,
     transform: Transform,
-    package: &Package,
+    package: &mut Package,
     relationships: &std::collections::HashMap<String, String>,
     theme: &crate::pptx::colors::Theme,
     document: &mut Document,
@@ -275,6 +275,7 @@ fn compile_picture(
         document.warn(WARN_MISSING_PICTURE);
         return None;
     };
+    package.note_image_part(path);
     let image_crop = fill.and_then(|n| n.child("srcRect")).and_then(|crop| {
         crate::pptx::render::parse_image_crop_with_warning(crop, WARN_INVALID_CROP, document)
     });
@@ -362,7 +363,7 @@ fn compile_group(
     group: &Node,
     group_transform: Transform,
     depth: usize,
-    package: &Package,
+    package: &mut Package,
     relationships: &std::collections::HashMap<String, String>,
     workbook: &mut Workbook,
     document: &mut Document,

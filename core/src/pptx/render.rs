@@ -45,6 +45,7 @@ impl Render<'_> {
                     .and_then(|n| part.rels.get(relation_id(n, "embed")))
                     .filter(|p| self.pkg.has(p));
                 if let Some(path) = picture {
+                    self.pkg.note_image_part(path);
                     let background = Element {
                         kind: ElementType::IMAGE,
                         width: page.width,
@@ -237,6 +238,7 @@ impl Render<'_> {
                 .warn("PPTX linked or missing pictures were omitted.");
             return None;
         };
+        self.pkg.note_image_part(path);
         let image_crop = fill
             .and_then(|n| n.child("srcRect"))
             .and_then(|crop| parse_image_crop(crop, self.doc));

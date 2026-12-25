@@ -26,8 +26,8 @@ fn input_limit_accepts_128_mib_and_rejects_one_byte_more() -> TestResult {
         Package::new(Cursor::new(bytes)),
         Err(Error::LimitExceeded(LimitError {
             kind: LimitKind::InputBytes,
-            limit: 128 * MIB,
-            actual: 128 * MIB + 1,
+            limit: 134_217_728,
+            actual: 134_217_729,
         }))
     ));
     Ok(())
@@ -46,8 +46,8 @@ fn expanded_limit_accepts_256_mib_and_rejects_one_byte_more() -> TestResult {
                 result,
                 Err(Error::LimitExceeded(LimitError {
                     kind: LimitKind::ExpandedBytes,
-                    limit: 256 * MIB,
-                    actual: 256 * MIB + 1,
+                    limit: 268_435_456,
+                    actual: 268_435_457,
                 }))
             ));
         }
@@ -73,8 +73,8 @@ fn read_budget_accepts_256_mib_then_rejects_more_without_relaxing_part_limit() -
         package.read("padding.bin", 16 * MIB),
         Err(Error::LimitExceeded(LimitError {
             kind: LimitKind::ExpandedBytes,
-            limit: 256 * MIB,
-            actual: 256 * MIB + 16 * MIB,
+            limit: 268_435_456,
+            actual: 285_212_672,
         }))
     ));
     Ok(())

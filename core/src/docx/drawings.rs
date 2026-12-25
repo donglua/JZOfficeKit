@@ -338,6 +338,7 @@ impl Parser<'_> {
             self.document.warn("Missing image parts are omitted.");
             return None;
         }
+        self.package.note_image_part(target);
         let image_bounds = src_rect.and_then(|crop| {
             let Some(crop) = crop_values(crop) else {
                 self.document
