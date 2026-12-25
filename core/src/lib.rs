@@ -19,7 +19,8 @@ mod zip_directory;
 pub use limits::{LimitError, LimitKind, ParseLimits};
 pub use package::Package;
 pub use search::{
-    prewarm_search_index, search_document, search_path, search_path_to_json,
+    prewarm_search_index, search_document, search_document_with_options, search_path,
+    search_path_to_json, search_path_with_options, search_path_with_options_to_json, SearchOptions,
     MAX_CACHED_SEARCH_INDEXES, MAX_CACHED_SEARCH_INDEX_BYTES, MAX_CACHED_SEARCH_INDEX_ENTRIES,
     MAX_SEARCH_MATCHES,
 };

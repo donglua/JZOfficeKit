@@ -317,9 +317,42 @@ impl Document {
     pub fn search(&self, query: &str) -> Vec<SearchMatch> {
         crate::search::search_document(self, query)
     }
+
+    /// 以指定选项（大小写敏感 / 整词）在本文档模型中全文检索
+    pub fn search_with_options(
+        &self,
+        query: &str,
+        options: crate::search::SearchOptions,
+    ) -> Vec<SearchMatch> {
+        crate::search::search_document_with_options(self, query, options)
+    }
+}
+
+/// DOCX 文本区域。页眉、正文、页脚在文档模型中是三个独立块列表，
+/// 批注锚点仅凭合并流序号无法还原区域归属，故单独声明。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum TextRegion {
+    /// 页眉块列表（`headerBlocks`）
+    Header,
+    /// 正文块列表（`blocks`）
+    Body,
+    /// 页脚块列表（`footerBlocks`）
+    Footer,
 }
 
 /// 全文检索单条命中结果（跨平台 JSON 协议，字段采用 camelCase）
+///
+/// 语义位置契约（0.23 批注锚点直接复用本结构定位，不得另建一套坐标）：
+/// 一条命中由「页/工作表序号 + 元素定位 + 段落序号 + 字符区间」唯一定位到
+/// 段落文本区间，不依赖页码与几何矩形——
+/// - DOCX：`region` 指明页眉/正文/页脚，`block_index` 为该区域块列表内序号，
+///   `element_index` 为三区合并流序号（与平台层既有高亮协议一致，两者互为换算）；
+/// - PPTX：`page_index` 为幻灯片序号，`element_index` 为该页形状序号；
+/// - XLSX：`page_index` 为工作表序号，`row`/`column` 为单元格坐标；
+/// - `start_char`/`end_char` 是命中在渲染段落文本（含 bullet 前缀）中的
+///   UTF-16 码元区间，与平台层渲染文本的高亮坐标系一致，锚点存取同一区间
+///   即可在重新解析后稳定重定位。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchMatch {
@@ -327,6 +360,12 @@ pub struct SearchMatch {
     pub page_index: u32,
     /// 元素索引（0-based：DOCX 为 headerBlocks + blocks + footerBlocks 合并流序号，PPTX 为 page.elements 序号，XLSX 为 sheet.cells 序号）
     pub element_index: u32,
+    /// 文本区域（仅 DOCX 存在；PPTX 与 XLSX 省略此字段）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<TextRegion>,
+    /// 区域内块序号（0-based，仅 DOCX 存在，与 `region` 成对出现）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block_index: Option<u32>,
     /// 段落索引（0-based：普通文本块在 element.paragraphs 中的序号，表格单元格在 rows[row][column] 中的序号，XLSX 固定为 0）
     pub paragraph_index: u32,
     /// 表格或电子表格中的行号（0-based，仅 TABLE 元素与 XLSX 单元格存在）
