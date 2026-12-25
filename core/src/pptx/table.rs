@@ -539,8 +539,7 @@ fn resolve_merges(
     let mut covered = vec![false; row_count * column_count];
     let mut missing_continuation_flags = false;
 
-    for merge_index in 0..element.merges.len() {
-        let merge = element.merges[merge_index];
+    for merge in element.merges.iter().copied() {
         if merge.end_row as usize >= row_count || merge.end_column as usize >= column_count {
             return Err(Error::Invalid("PPTX table merge exceeds grid"));
         }
@@ -575,8 +574,7 @@ fn resolve_merges(
     }
 
     // 从属位置不再保留重复正文，绘制、检索和选区都只读取合并区域锚点。
-    for merge_index in 0..element.merges.len() {
-        let merge = element.merges[merge_index];
+    for merge in element.merges.iter().copied() {
         for row in merge.start_row..=merge.end_row {
             for column in merge.start_column..=merge.end_column {
                 if row != merge.start_row || column != merge.start_column {

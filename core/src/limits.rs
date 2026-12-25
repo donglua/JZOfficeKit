@@ -148,10 +148,7 @@ pub(crate) fn image_pixel_count(bytes: &[u8]) -> Option<u64> {
     }
     // GIF：逻辑屏幕宽、高为小端 u16
     if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        return pixels(
-            u32::from(le_u16(bytes, 6)?),
-            u32::from(le_u16(bytes, 8)?),
-        );
+        return pixels(u32::from(le_u16(bytes, 6)?), u32::from(le_u16(bytes, 8)?));
     }
     // BMP：DIB 头中宽、高为小端 i32（高可为负，表示自上而下）
     if bytes.starts_with(b"BM") {
@@ -175,7 +172,7 @@ pub(crate) fn image_pixel_count(bytes: &[u8]) -> Option<u64> {
         return pixels(width, height);
     }
     // WebP：按 VP8 / VP8L / VP8X 三种块头分别解析
-    if bytes.len() >= 30 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+    if bytes.len() >= 16 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         match &bytes[12..16] {
             b"VP8 " => {
                 let width = u32::from(le_u16(bytes, 26)? & 0x3fff);
@@ -219,8 +216,7 @@ pub(crate) fn image_pixel_count(bytes: &[u8]) -> Option<u64> {
                 continue;
             }
             let segment_len = bytes.get(offset + 2..offset + 4)?;
-            let segment_len =
-                usize::from(u16::from_be_bytes([segment_len[0], segment_len[1]]));
+            let segment_len = usize::from(u16::from_be_bytes([segment_len[0], segment_len[1]]));
             if segment_len < 2 {
                 return None;
             }

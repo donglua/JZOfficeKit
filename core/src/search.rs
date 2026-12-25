@@ -539,11 +539,11 @@ fn is_word_boundary(text: &str, start: usize, end: usize) -> bool {
     let before_ok = text[..start]
         .chars()
         .next_back()
-        .map_or(true, |ch| !is_word_char(ch));
+        .is_none_or(|ch| !is_word_char(ch));
     let after_ok = text[end..]
         .chars()
         .next()
-        .map_or(true, |ch| !is_word_char(ch));
+        .is_none_or(|ch| !is_word_char(ch));
     before_ok && after_ok
 }
 

@@ -83,7 +83,10 @@ pub(super) fn parse(
             let mut next_column = 0;
             for node in row.named("c") {
                 let (cell_row, column) = if node.attr("r").is_empty() {
-                    (row_index, coordinates::column_index(next_column + 1, limits)?)
+                    (
+                        row_index,
+                        coordinates::column_index(next_column + 1, limits)?,
+                    )
                 } else {
                     coordinates::coordinate(node.attr("r"), limits)?
                 };

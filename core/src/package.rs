@@ -33,12 +33,9 @@ impl Package {
     ) -> Result<Self> {
         let length = reader.seek(SeekFrom::End(0))?;
         if length > limits.max_input_bytes {
-            return Err(LimitError::new(
-                LimitKind::InputBytes,
-                limits.max_input_bytes,
-                length,
-            )
-            .into());
+            return Err(
+                LimitError::new(LimitKind::InputBytes, limits.max_input_bytes, length).into(),
+            );
         }
         let count = crate::zip_directory::entry_count(&mut reader, length)?;
         reader.seek(SeekFrom::Start(0))?;

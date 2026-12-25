@@ -8,7 +8,9 @@ use std::io::Cursor;
 use std::time::Instant;
 use support::{
     docx,
-    package::{archive, content_types, relationships, replace, upsert, xml, Parts, TestResult, PNG},
+    package::{
+        archive, content_types, relationships, replace, upsert, xml, Parts, TestResult, PNG,
+    },
     pptx, xlsx,
 };
 
@@ -174,9 +176,7 @@ fn xlsx_sheet_rows_and_columns_limits_are_typed() -> TestResult {
     replace(
         &mut parts,
         "xl/worksheets/sheet2.xml",
-        &xlsx::sheet(
-            "<sheetData><row r=\"100\"><c r=\"A100\"><v>1</v></c></row></sheetData>",
-        ),
+        &xlsx::sheet("<sheetData><row r=\"100\"><c r=\"A100\"><v>1</v></c></row></sheetData>"),
     );
     let bytes = archive(&parts)?;
     let row_limits = ParseLimits {
@@ -259,11 +259,8 @@ struct TempCsv {
 
 impl TempCsv {
     fn new(name: &str, content: &str) -> TestResult<Self> {
-        let directory = std::env::temp_dir().join(format!(
-            "jz-office-limits-{}-{}",
-            std::process::id(),
-            name
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("jz-office-limits-{}-{}", std::process::id(), name));
         std::fs::create_dir_all(&directory)?;
         let path = directory.join(name);
         std::fs::write(&path, content)?;
@@ -288,7 +285,10 @@ fn csv_limits_tighten_truncation_without_erroring() -> TestResult {
     let document = parse_path_with_limits(&csv.path, limits)?;
     let sheet = &document.sheets[0];
     let max_row = sheet.cells.iter().map(|cell| cell.row).max().unwrap_or(0);
-    assert!(max_row <= 2, "expected rows truncated to <= 2, got {max_row}");
+    assert!(
+        max_row <= 2,
+        "expected rows truncated to <= 2, got {max_row}"
+    );
     assert!(
         document
             .warnings
@@ -306,11 +306,7 @@ fn search_json_carries_docx_region_anchor() -> TestResult {
     let bytes = archive(&docx::parts())?;
     std::fs::write(&csv.path, &bytes)?;
     // 页眉文本命中应携带 region=HEADER 与区域内块序号
-    let json = search_path_with_options_to_json(
-        &csv.path,
-        "示例文档",
-        SearchOptions::default(),
-    )?;
+    let json = search_path_with_options_to_json(&csv.path, "示例文档", SearchOptions::default())?;
     let parsed: serde_json::Value = serde_json::from_str(&json)?;
     let first = &parsed[0];
     assert_eq!(first["region"], "HEADER");
@@ -367,8 +363,14 @@ fn large_documents_parse_and_search_within_budget() -> TestResult {
     let docx_search = started.elapsed();
     assert_eq!(matches.len(), 1000, "命中数应被 MAX_SEARCH_MATCHES 截断");
     eprintln!("large docx: parse={docx_parse:?} search={docx_search:?}");
-    assert!(docx_parse.as_secs() < 20, "docx parse too slow: {docx_parse:?}");
-    assert!(docx_search.as_secs() < 20, "docx search too slow: {docx_search:?}");
+    assert!(
+        docx_parse.as_secs() < 20,
+        "docx parse too slow: {docx_parse:?}"
+    );
+    assert!(
+        docx_search.as_secs() < 20,
+        "docx search too slow: {docx_search:?}"
+    );
 
     // XLSX：10,000 行 × 1 列（单部件 XML 节点数受既有内部上限约束，
     // 宽表在节点上限处以 Xml 错误干净失败，不会挂死，见 xml.rs nodes_limit）
@@ -390,7 +392,13 @@ fn large_documents_parse_and_search_within_budget() -> TestResult {
     let xlsx_search = started.elapsed();
     assert!(!matches.is_empty());
     eprintln!("large xlsx: parse={xlsx_parse:?} search={xlsx_search:?}");
-    assert!(xlsx_parse.as_secs() < 20, "xlsx parse too slow: {xlsx_parse:?}");
-    assert!(xlsx_search.as_secs() < 20, "xlsx search too slow: {xlsx_search:?}");
+    assert!(
+        xlsx_parse.as_secs() < 20,
+        "xlsx parse too slow: {xlsx_parse:?}"
+    );
+    assert!(
+        xlsx_search.as_secs() < 20,
+        "xlsx search too slow: {xlsx_search:?}"
+    );
     Ok(())
 }
