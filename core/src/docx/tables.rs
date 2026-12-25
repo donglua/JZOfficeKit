@@ -1,5 +1,6 @@
 use super::cell_style::TableStyler;
-use super::{alternate, format, skipped, Parser, MAX_CELLS, MAX_COLUMNS, MAX_ROWS};
+use super::{alternate, format, skipped, Parser, MAX_CELLS};
+use crate::limits::{LimitError, LimitKind, ParseLimits};
 use crate::model::{is_east_asian_char, CellRange, Element, ElementType, Paragraph};
 use crate::xml::{self, Node};
 use crate::{Error, Result};
@@ -10,6 +11,7 @@ const DEFAULT_CELL_PADDING: [f32; 4] = [5.0, 5.0, 5.0, 5.0];
 
 impl Parser<'_> {
     pub(super) fn table(&mut self, node: &Node) -> Result<Element> {
+        let limits = self.package.limits();
         let mut table = Element {
             kind: ElementType::TABLE,
             stroke: 0xffdadce0,
@@ -55,7 +57,7 @@ impl Parser<'_> {
         }
         if let Some(grid) = node.child("tblGrid") {
             for column in grid.named("gridCol") {
-                columns(table.column_widths.len() + 1)?;
+                columns(table.column_widths.len() + 1, limits)?;
                 table
                     .column_widths
                     .push(format::points(column.attr("w"), 0.0));
@@ -67,12 +69,17 @@ impl Parser<'_> {
         let mut active_v_merges: HashMap<usize, (u32, u32, u32)> = HashMap::new();
         for (r_idx, row) in node.named("tr").enumerate() {
             let row_num = r_idx as u32;
-            if table.rows.len() >= MAX_ROWS {
-                return Err(Error::Limit("DOCX table exceeds 500 rows"));
+            if table.rows.len() >= limits.max_table_rows as usize {
+                return Err(LimitError::new(
+                    LimitKind::TableRows,
+                    u64::from(limits.max_table_rows),
+                    table.rows.len() as u64 + 1,
+                )
+                .into());
             }
             let properties = row.child("trPr");
-            let before = grid_count(properties, "gridBefore", 0)?;
-            let after = grid_count(properties, "gridAfter", 0)?;
+            let before = grid_count(properties, "gridBefore", 0, limits)?;
+            let after = grid_count(properties, "gridAfter", 0, limits)?;
             let row_height = properties
                 .and_then(|p| p.child("trHeight"))
                 .map_or(0.0, |h| {
@@ -92,11 +99,11 @@ impl Parser<'_> {
             let mut continued_in_row = Vec::new();
             for cell in row.named("tc") {
                 let properties = cell.child("tcPr");
-                let span = grid_count(properties, "gridSpan", 1)?;
+                let span = grid_count(properties, "gridSpan", 1, limits)?;
                 let start_col = cells.len() as u32;
                 let end = cells.len() + span;
                 let end_col = (end.saturating_sub(1)) as u32;
-                columns(end)?;
+                columns(end, limits)?;
                 self.claim_cells(span)?;
                 while table.column_widths.len() < end {
                     table.column_widths.push(0.0);
@@ -362,7 +369,7 @@ impl Parser<'_> {
     }
 
     fn pad(&mut self, row: &mut Vec<Vec<Paragraph>>, count: usize) -> Result<()> {
-        columns(count)?;
+        columns(count, self.package.limits())?;
         self.claim_cells(count.saturating_sub(row.len()))?;
         row.resize_with(count, Vec::new);
         Ok(())
@@ -377,7 +384,12 @@ impl Parser<'_> {
     }
 }
 
-fn grid_count(properties: Option<&Node>, name: &str, fallback: usize) -> Result<usize> {
+fn grid_count(
+    properties: Option<&Node>,
+    name: &str,
+    fallback: usize,
+    limits: ParseLimits,
+) -> Result<usize> {
     let count = match properties.and_then(|n| n.child(name)) {
         Some(node) => node
             .attr("val")
@@ -386,13 +398,18 @@ fn grid_count(properties: Option<&Node>, name: &str, fallback: usize) -> Result<
             .max(fallback),
         None => fallback,
     };
-    columns(count)?;
+    columns(count, limits)?;
     Ok(count)
 }
 
-fn columns(count: usize) -> Result<()> {
-    if count > MAX_COLUMNS {
-        Err(Error::Limit("DOCX table exceeds 32 columns"))
+fn columns(count: usize, limits: ParseLimits) -> Result<()> {
+    if count > limits.max_table_columns as usize {
+        Err(LimitError::new(
+            LimitKind::TableColumns,
+            u64::from(limits.max_table_columns),
+            count as u64,
+        )
+        .into())
     } else {
         Ok(())
     }

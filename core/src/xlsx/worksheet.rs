@@ -32,11 +32,12 @@ pub(super) fn parse(
         frozen_columns: 0,
         geometry: None,
     };
+    let limits = package.limits();
     let mut column_styles = [0_u32; 256];
     if let Some(columns) = root.child("cols") {
         for col in columns.named("col") {
-            let start = coordinates::column_index(unsigned(col.attr("min"))?)?;
-            let end = coordinates::column_index(unsigned(col.attr("max"))?)?;
+            let start = coordinates::column_index(unsigned(col.attr("min"))?, limits)?;
+            let end = coordinates::column_index(unsigned(col.attr("max"))?, limits)?;
             if start > end {
                 return Err(Error::Invalid("Reversed XLSX column range"));
             }
@@ -62,9 +63,9 @@ pub(super) fn parse(
     if let Some(data) = root.child("sheetData") {
         for row in data.named("row") {
             let row_index = if row.attr("r").is_empty() {
-                coordinates::row_index(next_row + 1)?
+                coordinates::row_index(next_row + 1, limits)?
             } else {
-                coordinates::row_index(unsigned(row.attr("r"))?)?
+                coordinates::row_index(unsigned(row.attr("r"))?, limits)?
             };
             if !seen_rows.insert(row_index) {
                 return Err(Error::Invalid("Duplicate XLSX row"));
@@ -82,9 +83,9 @@ pub(super) fn parse(
             let mut next_column = 0;
             for node in row.named("c") {
                 let (cell_row, column) = if node.attr("r").is_empty() {
-                    (row_index, coordinates::column_index(next_column + 1)?)
+                    (row_index, coordinates::column_index(next_column + 1, limits)?)
                 } else {
-                    coordinates::coordinate(node.attr("r"))?
+                    coordinates::coordinate(node.attr("r"), limits)?
                 };
                 if cell_row != row_index {
                     return Err(Error::Invalid("Cell reference does not match its row"));
@@ -120,9 +121,9 @@ pub(super) fn parse(
             }
             let ref_str = node.attr("ref");
             let range = if ref_str.contains(':') {
-                coordinates::range(ref_str)
+                coordinates::range(ref_str, limits)
             } else {
-                coordinates::coordinate(ref_str).map(|(r, c)| crate::model::CellRange {
+                coordinates::coordinate(ref_str, limits).map(|(r, c)| crate::model::CellRange {
                     start_row: r,
                     start_column: c,
                     end_row: r,
@@ -170,7 +171,7 @@ pub(super) fn parse(
             if workbook.budget.merges > 1000 {
                 return Err(Error::Limit("XLSX exceeds 1000 merged ranges"));
             }
-            let range = coordinates::range(node.attr("ref"))?;
+            let range = coordinates::range(node.attr("ref"), limits)?;
             if sheet
                 .merges
                 .iter()

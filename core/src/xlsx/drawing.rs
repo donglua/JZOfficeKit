@@ -1,4 +1,4 @@
-use super::{coordinates, unsigned, Workbook, MAX_COLUMNS, MAX_ROWS};
+use super::{coordinates, unsigned, Workbook};
 use crate::model::{Document, Element, ElementType, Sheet};
 use crate::pptx::geometry::{points, Bounds};
 use crate::pptx::transform::{flipped, Transform};
@@ -98,8 +98,13 @@ pub(super) fn parse(
         }
         // 只读推算定位与扩展计划；确认负载有效并完成编译后再提交行列扩展，
         // 避免无效或被丢弃的图形撑大工作表。
-        let Some((frame, extent_plan)) =
-            resolve_frame(anchor, sheet, defaults.row_height, defaults.column_width)?
+        let Some((frame, extent_plan)) = resolve_frame(
+            anchor,
+            sheet,
+            defaults.row_height,
+            defaults.column_width,
+            package.limits(),
+        )?
         else {
             document.warn(WARN_INVALID_ANCHOR);
             continue;
@@ -218,6 +223,7 @@ pub(super) fn parse(
             extent_plan,
             defaults.row_height,
             defaults.column_width,
+            package.limits(),
         );
         sheet.elements.extend(elements);
     }
@@ -521,14 +527,15 @@ fn resolve_frame(
     sheet: &Sheet,
     default_row_height: f32,
     default_column_width: f32,
+    limits: crate::ParseLimits,
 ) -> Result<Option<(Frame, ExtentPlan)>> {
     let (frame, plan) = match anchor.name.as_str() {
         "twoCellAnchor" => {
             let (Some(from), Some(to)) = (anchor.child("from"), anchor.child("to")) else {
                 return Ok(None);
             };
-            let from = marker(from)?;
-            let to = marker(to)?;
+            let from = marker(from, limits)?;
+            let to = marker(to, limits)?;
             let rows = marker_len(from.row)?.max(marker_len(to.row)?);
             let columns = marker_len(from.column)?.max(marker_len(to.column)?);
             let (x, y) =
@@ -549,7 +556,7 @@ fn resolve_frame(
             let (Some(from), Some(extent)) = (anchor.child("from"), anchor.child("ext")) else {
                 return Ok(None);
             };
-            let from = marker(from)?;
+            let from = marker(from, limits)?;
             let min_rows = marker_len(from.row)?;
             let min_columns = marker_len(from.column)?;
             let (x, y) =
@@ -625,14 +632,14 @@ fn resolve_frame(
             min_rows,
             bottom,
             default_row_height,
-            MAX_ROWS as usize,
+            limits.max_sheet_rows as usize,
         ) || !can_cover_extent(
             sheet.column_widths.len(),
             sheet.column_widths.iter().sum::<f32>(),
             min_columns,
             right,
             default_column_width,
-            MAX_COLUMNS as usize,
+            limits.max_sheet_columns as usize,
         ) {
             return Ok(None);
         }
@@ -640,7 +647,7 @@ fn resolve_frame(
     Ok(Some((frame, plan)))
 }
 
-fn marker(node: &Node) -> Result<Marker> {
+fn marker(node: &Node, limits: crate::ParseLimits) -> Result<Marker> {
     let (Some(column), Some(row), Some(column_offset), Some(row_offset)) = (
         node.child("col"),
         node.child("row"),
@@ -649,8 +656,8 @@ fn marker(node: &Node) -> Result<Marker> {
     ) else {
         return Err(Error::Invalid("Invalid XLSX drawing marker"));
     };
-    let column = zero_based(unsigned(column.text.trim())?, false)?;
-    let row = zero_based(unsigned(row.text.trim())?, true)?;
+    let column = zero_based(unsigned(column.text.trim())?, false, limits)?;
+    let row = zero_based(unsigned(row.text.trim())?, true, limits)?;
     let (Some(column_offset), Some(row_offset)) = (
         points(column_offset.text.trim()),
         points(row_offset.text.trim()),
@@ -665,14 +672,14 @@ fn marker(node: &Node) -> Result<Marker> {
     })
 }
 
-fn zero_based(value: u32, row: bool) -> Result<u32> {
+fn zero_based(value: u32, row: bool, limits: crate::ParseLimits) -> Result<u32> {
     let one_based = value
         .checked_add(1)
         .ok_or(Error::Limit("XLSX drawing anchor exceeds sheet limits"))?;
     if row {
-        coordinates::row_index(one_based)
+        coordinates::row_index(one_based, limits)
     } else {
-        coordinates::column_index(one_based)
+        coordinates::column_index(one_based, limits)
     }
 }
 
@@ -728,6 +735,7 @@ fn apply_extent(
     plan: ExtentPlan,
     default_row_height: f32,
     default_column_width: f32,
+    limits: crate::ParseLimits,
 ) {
     match plan {
         ExtentPlan::Markers { rows, columns } => {
@@ -755,12 +763,16 @@ fn apply_extent(
             let row_height = default_row_height.max(1.0);
             let column_width = default_column_width.max(1.0);
             let mut current_bottom = sheet.row_heights.iter().sum::<f32>();
-            while current_bottom < bottom && sheet.row_heights.len() < MAX_ROWS as usize {
+            while current_bottom < bottom
+                && sheet.row_heights.len() < limits.max_sheet_rows as usize
+            {
                 sheet.row_heights.push(row_height);
                 current_bottom += row_height;
             }
             let mut current_right = sheet.column_widths.iter().sum::<f32>();
-            while current_right < right && sheet.column_widths.len() < MAX_COLUMNS as usize {
+            while current_right < right
+                && sheet.column_widths.len() < limits.max_sheet_columns as usize
+            {
                 sheet.column_widths.push(column_width);
                 current_right += column_width;
             }

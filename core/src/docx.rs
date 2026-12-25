@@ -22,8 +22,7 @@ const MAX_BLOCKS: usize = 5000;
 /// 否则 core 解析成功但平台层解码会直接抛异常。
 const MAX_SECTION_BLOCKS: usize = 500;
 const MAX_CELLS: usize = 5000;
-const MAX_COLUMNS: usize = 32;
-const MAX_ROWS: usize = 500;
+// 表格行列上限已收敛到 ParseLimits（默认 500 行 / 32 列），见 core::limits。
 pub(crate) const MAX_COORDINATE: f32 = 1200.0;
 /// Word 默认页边距（点），用于未声明 sectPr/pgMar 的文档
 const DEFAULT_MARGIN: f32 = 72.0;

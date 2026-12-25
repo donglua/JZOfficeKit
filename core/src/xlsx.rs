@@ -15,8 +15,7 @@ use crate::xml::Node;
 use crate::{Error, Package, Result};
 use styles::Style;
 
-const MAX_ROWS: u32 = 10_000;
-pub(crate) const MAX_COLUMNS: u32 = 256;
+// 工作表行列上限已收敛到 ParseLimits（默认 10,000 行 / 256 列），见 core::limits。
 const MAX_STYLES: usize = 2_048;
 pub(crate) const MAX_SHEETS: usize = 32;
 const MAX_CELLS: usize = 50_000;

@@ -5,6 +5,7 @@ use super::table_style::{
     parse_line, resolve_table_style, Edge, EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT, EDGE_TOP,
 };
 use super::text::RunOverride;
+use crate::limits::{LimitError, LimitKind};
 use crate::model::{CellBorder, CellRange, Document, Element, ElementType};
 use crate::xml::Node;
 use crate::{Error, Result};
@@ -62,10 +63,16 @@ impl Render<'_> {
                 .warn("PPTX tables with missing column widths are omitted.");
             return Ok(Vec::new());
         };
+        let limits = self.pkg.limits();
         let mut element = bounds.element(ElementType::TABLE);
         for column in grid.named("gridCol") {
-            if element.column_widths.len() >= 32 {
-                return Err(Error::Limit("PPTX table exceeds 32 columns"));
+            if element.column_widths.len() >= limits.max_table_columns as usize {
+                return Err(LimitError::new(
+                    LimitKind::TableColumns,
+                    u64::from(limits.max_table_columns),
+                    element.column_widths.len() as u64 + 1,
+                )
+                .into());
             }
             let width = points(column.attr("w"))
                 .filter(|w| *w > 0.0)
@@ -91,9 +98,17 @@ impl Render<'_> {
         let mut any_diagonal_or_3d = false;
         // 先统计行数以解析表样式，使每个单元格正文只解析一次（tcTxStyle 作为初始基线直接注入），
         // 避免"先按默认基线解析、再整格重解析"造成解析翻倍与文本预算被重复计入。
-        let row_count_estimate = table.named("tr").take(501).count();
-        if row_count_estimate > 500 {
-            return Err(Error::Limit("PPTX table exceeds 500 rows"));
+        let row_count_estimate = table
+            .named("tr")
+            .take(limits.max_table_rows as usize + 1)
+            .count();
+        if row_count_estimate > limits.max_table_rows as usize {
+            return Err(LimitError::new(
+                LimitKind::TableRows,
+                u64::from(limits.max_table_rows),
+                row_count_estimate as u64,
+            )
+            .into());
         }
         let resolved = resolve_table_style(
             table,
@@ -105,8 +120,13 @@ impl Render<'_> {
             self.doc,
         );
         for row in table.named("tr") {
-            if element.rows.len() >= 500 {
-                return Err(Error::Limit("PPTX table exceeds 500 rows"));
+            if element.rows.len() >= limits.max_table_rows as usize {
+                return Err(LimitError::new(
+                    LimitKind::TableRows,
+                    u64::from(limits.max_table_rows),
+                    element.rows.len() as u64 + 1,
+                )
+                .into());
             }
             // <a:tr h="..."> 为显式行高（EMU）；无效或非正值写 0，平台层以 max(20, h) 兜底
             row_heights.push(
