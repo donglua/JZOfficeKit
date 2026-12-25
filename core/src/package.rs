@@ -1,11 +1,13 @@
+use crate::limits::{image_pixel_count, LimitError, LimitKind, ParseLimits};
 use crate::xml::{self, Node};
 use crate::{Error, Result};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use zip::ZipArchive;
 
-const MAX_INPUT: u64 = 128 * 1024 * 1024;
-const MAX_EXPANDED: u64 = 256 * 1024 * 1024;
+/// 图片像素计量时读取的文件头前缀上限。已支持格式的尺寸字段都位于
+/// 前 64 KiB 内（JPEG 需跳过若干标记段，放宽到 1 MiB 兜底）。
+const IMAGE_HEADER_PREFIX: usize = 1024 * 1024;
 
 trait ReadSeek: Read + Seek + Send {}
 impl<T: Read + Seek + Send> ReadSeek for T {}
@@ -13,13 +15,30 @@ impl<T: Read + Seek + Send> ReadSeek for T {}
 pub struct Package {
     archive: ZipArchive<Box<dyn ReadSeek>>,
     read_bytes: u64,
+    limits: ParseLimits,
+    image_pixels: u64,
+    counted_images: HashSet<String>,
 }
 
 impl Package {
-    pub fn new(mut reader: impl Read + Seek + Send + 'static) -> Result<Self> {
+    pub fn new(reader: impl Read + Seek + Send + 'static) -> Result<Self> {
+        Self::new_with_limits(reader, ParseLimits::default())
+    }
+
+    /// 以指定限额打开包：先校验输入字节数，再按中央目录累计解压总量，
+    /// 任一超限都在读取任何部件之前以类型化错误失败。
+    pub fn new_with_limits(
+        mut reader: impl Read + Seek + Send + 'static,
+        limits: ParseLimits,
+    ) -> Result<Self> {
         let length = reader.seek(SeekFrom::End(0))?;
-        if length > MAX_INPUT {
-            return Err(Error::Limit("Input exceeds 128 MiB"));
+        if length > limits.max_input_bytes {
+            return Err(LimitError::new(
+                LimitKind::InputBytes,
+                limits.max_input_bytes,
+                length,
+            )
+            .into());
         }
         let count = crate::zip_directory::entry_count(&mut reader, length)?;
         reader.seek(SeekFrom::Start(0))?;
@@ -30,17 +49,65 @@ impl Package {
         let mut expanded = 0_u64;
         for i in 0..archive.len() {
             let entry = archive.by_index(i)?;
-            expanded = expanded
-                .checked_add(entry.size())
-                .ok_or(Error::Limit("Expanded package is too large"))?;
-            if expanded > MAX_EXPANDED {
-                return Err(Error::Limit("Expanded package exceeds 256 MiB"));
+            expanded = expanded.saturating_add(entry.size());
+            if expanded > limits.max_expanded_bytes {
+                return Err(LimitError::new(
+                    LimitKind::ExpandedBytes,
+                    limits.max_expanded_bytes,
+                    expanded,
+                )
+                .into());
             }
         }
         Ok(Self {
             archive,
             read_bytes: 0,
+            limits,
+            image_pixels: 0,
+            counted_images: HashSet::new(),
         })
+    }
+
+    /// 本包生效的解析限额
+    pub fn limits(&self) -> ParseLimits {
+        self.limits
+    }
+
+    /// 登记一个被文档引用的图片部件：按文件头累计其像素数（同一部件只计一次），
+    /// 超过 [`ParseLimits::max_image_pixels`] 时把错误暂存，待解析收尾由
+    /// `check_image_pixels` 统一抛出——图形解析路径多处只能返回 `Option`，
+    /// 无法即时传播错误，延迟抛出可避免超限被静默吞掉。
+    pub(crate) fn note_image_part(&mut self, part: &str) {
+        if !self.counted_images.insert(part.to_owned()) || !self.has(part) {
+            return;
+        }
+        let Ok(header) = self.read_prefix(part, IMAGE_HEADER_PREFIX) else {
+            return;
+        };
+        if let Some(pixels) = image_pixel_count(&header) {
+            self.image_pixels = self.image_pixels.saturating_add(pixels);
+        }
+    }
+
+    /// 图片像素总量超限时返回类型化错误（由 `parse_package` 在解析收尾调用）
+    pub(crate) fn check_image_pixels(&self) -> Result<()> {
+        if self.image_pixels > self.limits.max_image_pixels {
+            return Err(LimitError::new(
+                LimitKind::ImagePixels,
+                self.limits.max_image_pixels,
+                self.image_pixels,
+            )
+            .into());
+        }
+        Ok(())
+    }
+
+    /// 只读取部件的前 `max` 字节（用于文件头识别，不计入读取预算）
+    fn read_prefix(&mut self, part: &str, max: usize) -> Result<Vec<u8>> {
+        let entry = self.archive.by_name(part)?;
+        let mut bytes = Vec::new();
+        entry.take(max as u64).read_to_end(&mut bytes)?;
+        Ok(bytes)
     }
 
     pub fn has(&self, part: &str) -> bool {
@@ -72,9 +139,17 @@ impl Package {
         entry.take(limit + 1).read_to_end(&mut bytes)?;
         let length =
             u64::try_from(bytes.len()).map_err(|_| Error::Limit("Package part is too large"))?;
+        if length > limit {
+            return Err(Error::Limit("Package part is too large"));
+        }
         self.read_bytes += length;
-        if length > limit || self.read_bytes > MAX_EXPANDED {
-            return Err(Error::Limit("Package read budget exceeded"));
+        if self.read_bytes > self.limits.max_expanded_bytes {
+            return Err(LimitError::new(
+                LimitKind::ExpandedBytes,
+                self.limits.max_expanded_bytes,
+                self.read_bytes,
+            )
+            .into());
         }
         Ok(bytes)
     }

@@ -1,4 +1,4 @@
-use jz_office_core::{Error, Package};
+use jz_office_core::{Error, LimitError, LimitKind, Package};
 use std::io::{self, Cursor, Read};
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
@@ -24,7 +24,11 @@ fn input_limit_accepts_128_mib_and_rejects_one_byte_more() -> TestResult {
     bytes.push(0);
     assert!(matches!(
         Package::new(Cursor::new(bytes)),
-        Err(Error::Limit("Input exceeds 128 MiB"))
+        Err(Error::LimitExceeded(LimitError {
+            kind: LimitKind::InputBytes,
+            limit: 128 * MIB,
+            actual: 128 * MIB + 1,
+        }))
     ));
     Ok(())
 }
@@ -40,7 +44,11 @@ fn expanded_limit_accepts_256_mib_and_rejects_one_byte_more() -> TestResult {
         } else {
             assert!(matches!(
                 result,
-                Err(Error::Limit("Expanded package exceeds 256 MiB"))
+                Err(Error::LimitExceeded(LimitError {
+                    kind: LimitKind::ExpandedBytes,
+                    limit: 256 * MIB,
+                    actual: 256 * MIB + 1,
+                }))
             ));
         }
     }
@@ -63,7 +71,11 @@ fn read_budget_accepts_256_mib_then_rejects_more_without_relaxing_part_limit() -
     }
     assert!(matches!(
         package.read("padding.bin", 16 * MIB),
-        Err(Error::Limit("Package read budget exceeded"))
+        Err(Error::LimitExceeded(LimitError {
+            kind: LimitKind::ExpandedBytes,
+            limit: 256 * MIB,
+            actual: 256 * MIB + 16 * MIB,
+        }))
     ));
     Ok(())
 }

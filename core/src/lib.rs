@@ -1,6 +1,7 @@
 mod chart;
 mod csv;
 mod docx;
+pub mod limits;
 mod metadata;
 pub mod model;
 pub(crate) mod numbering;
@@ -15,6 +16,7 @@ mod xlsx;
 mod xml;
 mod zip_directory;
 
+pub use limits::{LimitError, LimitKind, ParseLimits};
 pub use package::Package;
 pub use search::{
     prewarm_search_index, search_document, search_path, search_path_to_json,
@@ -62,6 +64,8 @@ pub enum Error {
     Invalid(&'static str),
     #[error("{0}")]
     Limit(&'static str),
+    #[error("{0}")]
+    LimitExceeded(#[from] limits::LimitError),
     #[error("Missing package part: {0}")]
     MissingPart(String),
     #[error("Document serialization failed: {0}")]
@@ -75,16 +79,41 @@ pub fn parse_path(path: &Path) -> Result<model::Document> {
     parse_path_scoped(path, Scope::Full)
 }
 
+/// 以指定限额解析完整文档模型（见 [`ParseLimits`]）。默认入口 [`parse_path`]
+/// 等价于传入 [`ParseLimits::default`]，其默认值与既有硬编码安全边界一致。
+pub fn parse_path_with_limits(path: &Path, limits: ParseLimits) -> Result<model::Document> {
+    parse_path_scoped_with_limits(path, Scope::Full, limits)
+}
+
 /// 按指定范围从磁盘路径解析文档（支持 OOXML 与 `.csv` / `.tsv`）
 fn parse_path_scoped(path: &Path, scope: Scope) -> Result<model::Document> {
+    parse_path_scoped_with_limits(path, scope, ParseLimits::default())
+}
+
+fn parse_path_scoped_with_limits(
+    path: &Path,
+    scope: Scope,
+    limits: ParseLimits,
+) -> Result<model::Document> {
     if let Some(delimited_kind) = csv::detect_path_kind(path) {
         let mut file = std::fs::File::open(path)?;
         if !csv::has_zip_signature(&mut file)? {
-            return csv::parse_file(file, path, delimited_kind, scope);
+            return csv::parse_file(file, path, delimited_kind, scope, limits);
         }
-        return parse_reader_scoped(file, scope);
+        return parse_reader_scoped_with_limits(file, scope, limits);
     }
-    parse_reader_scoped(std::fs::File::open(path)?, scope)
+    parse_reader_scoped_with_limits(std::fs::File::open(path)?, scope, limits)
+}
+
+/// 以指定限额解析文档并序列化为 JSON。
+///
+/// 注意：本入口不走解析结果缓存——缓存键（路径 + 大小 + 修改时间 + 范围）
+/// 不含限额，复用默认限额的结果会绕过调用方收紧的上限。
+pub fn parse_path_with_limits_to_json(path: &Path, limits: ParseLimits) -> Result<String> {
+    let document = parse_path_with_limits(path, limits)?;
+    let json = serde_json::to_string(&document)?;
+    drop(document);
+    Ok(json)
 }
 
 pub fn parse_path_to_json(path: &Path) -> Result<String> {
@@ -130,12 +159,28 @@ pub fn parse_reader(reader: impl Read + Seek + Send + 'static) -> Result<model::
     parse_reader_scoped(reader, Scope::Full)
 }
 
+/// 以指定限额从 reader 解析完整文档模型。
+pub fn parse_reader_with_limits(
+    reader: impl Read + Seek + Send + 'static,
+    limits: ParseLimits,
+) -> Result<model::Document> {
+    parse_reader_scoped_with_limits(reader, Scope::Full, limits)
+}
+
 /// 按指定范围从 reader 解析，供测试与无文件场景使用
 pub fn parse_reader_scoped(
     reader: impl Read + Seek + Send + 'static,
     scope: Scope,
 ) -> Result<model::Document> {
-    let mut package = Package::new(reader)?;
+    parse_reader_scoped_with_limits(reader, scope, ParseLimits::default())
+}
+
+fn parse_reader_scoped_with_limits(
+    reader: impl Read + Seek + Send + 'static,
+    scope: Scope,
+    limits: ParseLimits,
+) -> Result<model::Document> {
+    let mut package = Package::new_with_limits(reader, limits)?;
     parse_package(&mut package, scope)
 }
 
@@ -146,12 +191,16 @@ pub(crate) fn parse_package(package: &mut Package, scope: Scope) -> Result<model
             "Only DOCX, PPTX and XLSX packages are supported",
         ))?;
     let root = package.xml(&part)?;
-    match root.name.as_str() {
+    let document = match root.name.as_str() {
         "document" => docx::parse(package, &part, scope),
         "presentation" => pptx::parse(package, &part, scope),
         "workbook" => xlsx::parse(package, &part, scope),
         _ => Err(Error::Invalid("Only DOCX, PPTX and XLSX are supported")),
-    }
+    }?;
+    // 图片像素计量在各格式的图形解析路径中累计（部分路径只能返回 Option，
+    // 无法即时传播错误），超限错误延迟到解析收尾统一抛出，保证干净失败。
+    package.check_image_pixels()?;
+    Ok(document)
 }
 
 /// 从指定文档包中安全读取指定部件（如内嵌图片等媒体资源），采用默认 16 MiB 单部件限制

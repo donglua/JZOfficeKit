@@ -1,4 +1,7 @@
-use jz_office_core::{clear_package_cache, read_part, read_part_limited, Error, MEDIA_PART_LIMIT};
+use jz_office_core::{
+    clear_package_cache, read_part, read_part_limited, Error, LimitError, LimitKind,
+    MEDIA_PART_LIMIT,
+};
 use std::fs;
 use std::io::{self, Cursor, Read};
 use std::path::PathBuf;
@@ -133,7 +136,10 @@ fn read_part_accumulates_budget_and_enforces_256_mib_across_calls() -> TestResul
     let result = read_part(&archive.path, "chunk.bin");
     assert!(matches!(
         result,
-        Err(Error::Limit("Package read budget exceeded"))
+        Err(Error::LimitExceeded(LimitError {
+            kind: LimitKind::ExpandedBytes,
+            ..
+        }))
     ));
     Ok(())
 }

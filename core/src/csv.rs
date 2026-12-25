@@ -77,9 +77,10 @@ pub(crate) fn parse_file(
     path: &Path,
     kind: DelimitedKind,
     scope: Scope,
+    limits: crate::ParseLimits,
 ) -> Result<Document> {
     let name = sheet_name_from_path(path);
-    parse_reader_with_name(file, kind, &name, scope)
+    parse_reader_with_name(file, kind, &name, scope, limits)
 }
 
 /// 轻量元数据速读：仅探测文件可读性与非二进制合法性，不扫描全表内容
@@ -98,15 +99,19 @@ pub(crate) fn metadata_file(file: File, path: &Path) -> Result<Metadata> {
     })
 }
 
-/// 从 reader 解析 CSV / TSV 内容并构建 `Kind::XLSX` 单工作表模型
+/// 从 reader 解析 CSV / TSV 内容并构建 `Kind::XLSX` 单工作表模型。
+///
+/// CSV 沿用「截断 + 警告」的既有语义（不因超限报错）：`limits` 只能收紧
+/// 读取字节、行数与列数的截断上限，不能放宽 CSV 自身的硬上限。
 pub(crate) fn parse_reader_with_name(
     reader: impl Read,
     kind: DelimitedKind,
     sheet_name: &str,
     scope: Scope,
+    limits: crate::ParseLimits,
 ) -> Result<Document> {
     let read_limit = match scope {
-        Scope::Full => MAX_FILE_BYTES,
+        Scope::Full => MAX_FILE_BYTES.min(limits.max_input_bytes),
         Scope::FirstViewport => FIRST_VIEWPORT_READ_BYTES,
     };
     let mut raw = Vec::new();
@@ -139,21 +144,25 @@ pub(crate) fn parse_reader_with_name(
             }
         }
         if scope == Scope::Full {
-            document.warn("CSV file exceeds 16 MiB read limit; remaining content is truncated");
+            document.warn(&format!(
+                "CSV file exceeds {read_limit} byte read limit; remaining content is truncated"
+            ));
         }
     }
 
     let (delimiter, body) = resolve_delimiter(&decoded, kind);
     let max_rows = match scope {
-        Scope::Full => MAX_ROWS,
+        Scope::Full => MAX_ROWS.min(limits.max_sheet_rows as usize),
         Scope::FirstViewport => FIRST_VIEWPORT_MAX_ROWS,
     };
+    let max_columns = MAX_COLUMNS.min(limits.max_sheet_columns as usize);
 
     let sheet = build_sheet(
         sheet_name,
         body,
         delimiter,
         max_rows,
+        max_columns,
         scope == Scope::Full,
         &mut document,
     );
@@ -388,6 +397,7 @@ fn build_sheet(
     body: &str,
     delimiter: u8,
     max_rows: usize,
+    max_columns: usize,
     emit_truncation_warnings: bool,
     document: &mut Document,
 ) -> Sheet {
@@ -410,9 +420,9 @@ fn build_sheet(
             truncated_rows = true;
             break;
         }
-        if row_buf.len() > MAX_COLUMNS {
+        if row_buf.len() > max_columns {
             truncated_columns = true;
-            row_buf.truncate(MAX_COLUMNS);
+            row_buf.truncate(max_columns);
         }
 
         let mut row_height = DEFAULT_ROW_HEIGHT;
