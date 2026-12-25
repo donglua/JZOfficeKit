@@ -1,5 +1,14 @@
 # 更新日志
 
+## 未发布（0.22 计划）
+
+以下为计划项，尚未实现（来源：Issue #1）。
+
+### 计划
+
+- **文档内搜索**：在已解析文档模型上提供文本搜索与命中定位，覆盖 DOCX / PPTX / XLSX 正文。
+- **限额可配置**：文件大小、表格行列与单元格数量等解析限额改为可配置，保留保守默认值作为防 zip-bomb 安全边界，不直接取消上限。
+
 ## 0.21.1
 
 发布页面：[v0.21.1 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.21.1)。
@@ -8,7 +17,7 @@
 
 ### 修复
 
-- **macOS XCFramework 体积（`viewer-macos`）**：Rust fat LTO 把 LLVM bitcode 嵌入静态库（`__LLVM,__bitcode` 段占 79.3%），macOS 链接不消费 bitcode、App 链接时即被丢弃，却把 0.21.0 的 `CJZOffice-0.21.0.xcframework.zip` 撑到 12,589,457 B（约 12.0 MiB）。`scripts/build-macos.sh` 在 `ld -r` 后用 Rust 工具链 `llvm-tools` 的 `llvm-objcopy --remove-section` 删除 `__LLVM` 段各节（Xcode 15 起 `xcrun bitcode_strip` 已失效），并加双门禁：静态库残留 `__bitcode` 段或 XCFramework zip 超过 4 MiB 预算（按 0.21.0 产物实测剥离后约 2.28 MB 定值）即构建失败。实际 0.21.1 产物大小见 README 产物体积表（发布后回填）。
+- **macOS XCFramework 体积（`viewer-macos`）**：Rust fat LTO 把 LLVM bitcode 嵌入静态库（`__LLVM,__bitcode` 段占 79.3%），macOS 链接不消费 bitcode、App 链接时即被丢弃，却把 0.21.0 的 `CJZOffice-0.21.0.xcframework.zip` 撑到 12,589,457 B（约 12.0 MiB）。`scripts/build-macos.sh` 在 `ld -r` 后用 Rust 工具链 `llvm-tools` 的 `llvm-objcopy --remove-section` 删除 `__LLVM` 段各节（Xcode 15 起 `xcrun bitcode_strip` 已失效），并加双门禁：静态库残留 `__bitcode` 段或 XCFramework zip 超过 4 MiB 预算（按 0.21.0 产物实测剥离后约 2.28 MB 定值）即构建失败。0.21.1 实际产物 `CJZOffice-0.21.1.xcframework.zip` 为 2,313,616 B（约 2.2 MiB），其余产物大小见 README 产物体积表。
 
 ## 0.21.0
 
