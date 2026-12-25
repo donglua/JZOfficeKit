@@ -1,6 +1,7 @@
 use super::{alternate, Parser, MAX_COORDINATE};
 use crate::model::{
-    Element, ElementType, ImageCrop, Paragraph, Path, PathCommand, VerticalAlignment, WrapMode,
+    AnchorHRelative, AnchorVRelative, Element, ElementType, ImageCrop, Paragraph, Path,
+    PathCommand, VerticalAlignment, WrapMode,
 };
 use crate::xml::{self, Node};
 use crate::{Error, Result};
@@ -19,6 +20,8 @@ pub(super) struct AnchorLayout {
     pub dist_bottom: f32,
     pub dist_left: f32,
     pub dist_right: f32,
+    pub anchor_h_relative: AnchorHRelative,
+    pub anchor_v_relative: AnchorVRelative,
 }
 
 impl Default for AnchorLayout {
@@ -33,6 +36,8 @@ impl Default for AnchorLayout {
             dist_bottom: 0.0,
             dist_left: 0.0,
             dist_right: 0.0,
+            anchor_h_relative: AnchorHRelative::Page,
+            anchor_v_relative: AnchorVRelative::Paragraph,
         }
     }
 }
@@ -48,6 +53,8 @@ impl AnchorLayout {
         element.dist_bottom = self.dist_bottom;
         element.dist_left = self.dist_left;
         element.dist_right = self.dist_right;
+        element.anchor_h_relative = self.anchor_h_relative;
+        element.anchor_v_relative = self.anchor_v_relative;
     }
 }
 
@@ -228,6 +235,8 @@ impl Parser<'_> {
                 item.dist_bottom = layout.dist_bottom;
                 item.dist_left = layout.dist_left;
                 item.dist_right = layout.dist_right;
+                item.anchor_h_relative = layout.anchor_h_relative;
+                item.anchor_v_relative = layout.anchor_v_relative;
                 self.push_drawing_element(item, out)?;
             }
             return Ok(());
@@ -247,6 +256,8 @@ impl Parser<'_> {
             item.x += origin_x;
             item.horizontal_align = 0;
             item.behind_doc = layout.behind_doc;
+            item.anchor_h_relative = layout.anchor_h_relative;
+            item.anchor_v_relative = layout.anchor_v_relative;
             if is_stacked_group {
                 let is_last = idx + 1 == count;
                 if is_last {
@@ -656,14 +667,14 @@ impl Parser<'_> {
         let content_left = self.effective_margin(self.document.margin_left);
         let content_width = self.flow_width();
 
-        let (x, horizontal_align) = parse_position_h(
+        let (x, horizontal_align, anchor_h_relative) = parse_position_h(
             container,
             width,
             content_left,
             content_width,
             self.document.width,
         );
-        let y = parse_position_v(
+        let (y, anchor_v_relative) = parse_position_v(
             container,
             height,
             self.document.margin_top,
@@ -681,6 +692,8 @@ impl Parser<'_> {
             dist_bottom,
             dist_left,
             dist_right,
+            anchor_h_relative,
+            anchor_v_relative,
         }
     }
 }
@@ -766,41 +779,55 @@ fn parse_position_h(
     content_left: f32,
     content_width: f32,
     page_width: f32,
-) -> (f32, u8) {
+) -> (f32, u8, AnchorHRelative) {
     let content_right = content_left + content_width;
     let max_x = (page_width - width).max(0.0);
     if let Some(pos_h) = container.child("positionH") {
         if let Some(align_node) = pos_h.child("align") {
             let align = align_node.text.trim().to_ascii_lowercase();
             return match align.as_str() {
-                "left" | "inside" => (content_left.clamp(0.0, max_x), 1),
+                "left" | "inside" => (content_left.clamp(0.0, max_x), 1, AnchorHRelative::Page),
                 "center" => (
                     (content_left + ((content_width - width) * 0.5).max(0.0)).clamp(0.0, max_x),
                     2,
+                    AnchorHRelative::Page,
                 ),
                 "right" | "outside" => (
                     (content_right - width).max(content_left).clamp(0.0, max_x),
                     3,
+                    AnchorHRelative::Page,
                 ),
-                _ => (content_left.clamp(0.0, max_x), 0),
+                _ => (content_left.clamp(0.0, max_x), 0, AnchorHRelative::Page),
             };
         }
         if let Some(offset_node) = pos_h.child("posOffset") {
             let offset_pt = xml::number(offset_node.text.trim(), 0.0) / EMU_PER_POINT;
+            if pos_h.attr("relativeFrom") == "character" {
+                // relativeFrom="character" 需保留相对锚点字符的原始偏移（允许负值），由平台层按实际排版位置换算
+                return (
+                    offset_pt.clamp(-MAX_COORDINATE, MAX_COORDINATE),
+                    0,
+                    AnchorHRelative::Character,
+                );
+            }
             let base_x = match pos_h.attr("relativeFrom") {
                 "page" | "leftMargin" => 0.0,
                 "rightMargin" => content_right,
                 _ => content_left,
             };
-            return ((base_x + offset_pt).clamp(0.0, max_x), 0);
+            return (
+                (base_x + offset_pt).clamp(0.0, max_x),
+                0,
+                AnchorHRelative::Page,
+            );
         }
     } else if flag_attr(container.attr("simplePos")) {
         if let Some(simple) = container.child("simplePos") {
             let x = (xml::number(simple.attr("x"), 0.0) / EMU_PER_POINT).clamp(0.0, max_x);
-            return (x, 0);
+            return (x, 0, AnchorHRelative::Page);
         }
     }
-    (content_left.clamp(0.0, max_x), 0)
+    (content_left.clamp(0.0, max_x), 0, AnchorHRelative::Page)
 }
 
 fn parse_position_v(
@@ -809,16 +836,22 @@ fn parse_position_v(
     margin_top: f32,
     margin_bottom: f32,
     page_height: f32,
-) -> f32 {
+) -> (f32, AnchorVRelative) {
     if let Some(pos_v) = container.child("positionV") {
         let relative = pos_v.attr("relativeFrom");
+        let v_rel = match relative {
+            "page" | "margin" | "topMargin" => AnchorVRelative::Page,
+            "line" => AnchorVRelative::Line,
+            _ => AnchorVRelative::Paragraph,
+        };
         if let Some(offset_node) = pos_v.child("posOffset") {
             let offset_pt = xml::number(offset_node.text.trim(), 0.0) / EMU_PER_POINT;
             let raw_y = match relative {
                 "margin" | "topMargin" => margin_top + offset_pt,
                 _ => offset_pt,
             };
-            return raw_y.clamp(0.0, MAX_COORDINATE);
+            // 保留负的垂直偏移（例如印章向上压住上一行正文）
+            return (raw_y.clamp(-MAX_COORDINATE, MAX_COORDINATE), v_rel);
         }
         if let Some(align_node) = pos_v.child("align") {
             let align = align_node.text.trim().to_ascii_lowercase();
@@ -832,9 +865,9 @@ fn parse_position_v(
             } else if matches!(relative, "margin" | "topMargin") {
                 (page_height - margin_top - margin_bottom).max(height)
             } else {
-                return 0.0;
+                return (0.0, v_rel);
             };
-            return match align.as_str() {
+            let y = match align.as_str() {
                 "center" => {
                     (area_top + ((area_height - height) * 0.5).max(0.0)).clamp(0.0, MAX_COORDINATE)
                 }
@@ -843,13 +876,16 @@ fn parse_position_v(
                 }
                 _ => area_top.clamp(0.0, MAX_COORDINATE),
             };
+            return (y, AnchorVRelative::Page);
         }
     } else if flag_attr(container.attr("simplePos")) {
         if let Some(simple) = container.child("simplePos") {
-            return (xml::number(simple.attr("y"), 0.0) / EMU_PER_POINT).clamp(0.0, MAX_COORDINATE);
+            let y = (xml::number(simple.attr("y"), 0.0) / EMU_PER_POINT)
+                .clamp(-MAX_COORDINATE, MAX_COORDINATE);
+            return (y, AnchorVRelative::Page);
         }
     }
-    0.0
+    (0.0, AnchorVRelative::Paragraph)
 }
 
 const MIN_SOURCE_FRACTION: f32 = 0.001;

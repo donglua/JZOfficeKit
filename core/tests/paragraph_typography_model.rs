@@ -1,4 +1,6 @@
-use jz_office_core::model::{is_zero_u32, Element, Paragraph, Run, WrapMode};
+use jz_office_core::model::{
+    is_zero_u32, AnchorHRelative, AnchorVRelative, Element, Paragraph, Run, WrapMode,
+};
 
 #[test]
 fn helper_is_zero_u32_identifies_zero() {
@@ -100,6 +102,9 @@ fn default_element_omits_floating_fields_and_custom_serializes_in_json(
         "distBottom",
         "distLeft",
         "distRight",
+        "anchorHRelative",
+        "anchorVRelative",
+        "anchorCharOffset",
     ] {
         assert!(
             json_default.get(key).is_none(),
@@ -116,6 +121,9 @@ fn default_element_omits_floating_fields_and_custom_serializes_in_json(
         dist_bottom: 6.0,
         dist_left: 9.0,
         dist_right: 12.0,
+        anchor_h_relative: AnchorHRelative::Character,
+        anchor_v_relative: AnchorVRelative::Line,
+        anchor_char_offset: Some(12),
         ..Default::default()
     };
     let json_custom = serde_json::to_value(&custom_el)?;
@@ -126,5 +134,8 @@ fn default_element_omits_floating_fields_and_custom_serializes_in_json(
     assert_eq!(json_custom["distBottom"], 6.0);
     assert_eq!(json_custom["distLeft"], 9.0);
     assert_eq!(json_custom["distRight"], 12.0);
+    assert_eq!(json_custom["anchorHRelative"], "CHARACTER");
+    assert_eq!(json_custom["anchorVRelative"], "LINE");
+    assert_eq!(json_custom["anchorCharOffset"], 12);
     Ok(())
 }

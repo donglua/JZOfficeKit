@@ -1,5 +1,7 @@
 use super::{alternate, format, notes::NoteKind, skipped, Parser, MAX_TEXT};
-use crate::model::{Element, ElementType, Paragraph, Run, VertAlign, WrapMode};
+use crate::model::{
+    AnchorHRelative, AnchorVRelative, Element, ElementType, Paragraph, Run, VertAlign, WrapMode,
+};
 use crate::xml::Node;
 use crate::{Error, Result};
 
@@ -269,6 +271,10 @@ impl Parser<'_> {
     }
 }
 
+fn utf16_len(text: &str) -> u32 {
+    u32::try_from(text.encode_utf16().count()).unwrap_or(u32::MAX)
+}
+
 struct Flow {
     template: Paragraph,
     current: Paragraph,
@@ -346,6 +352,15 @@ impl Flow {
         if image.wrap_mode != WrapMode::Inline {
             if self.elements.len() + self.floating.len() >= self.limit {
                 return Err(Error::Limit(self.limit_message));
+            }
+            if image.anchor_h_relative == AnchorHRelative::Character
+                || image.anchor_v_relative == AnchorVRelative::Line
+            {
+                let mut offset = utf16_len(&self.current.bullet);
+                for run in &self.current.runs {
+                    offset = offset.saturating_add(utf16_len(&run.text));
+                }
+                image.anchor_char_offset = Some(offset);
             }
             self.floating.push(image);
             return Ok(());

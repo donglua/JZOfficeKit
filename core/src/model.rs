@@ -115,6 +115,44 @@ impl WrapMode {
     }
 }
 
+/// DOCX 浮动锚点的水平定位参照模式（保持 schemaVersion = 9 的可选增强字段）
+#[derive(Debug, Clone, Copy, Serialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AnchorHRelative {
+    /// `x` 已换算为页面坐标（默认值，不序列化）
+    #[default]
+    Page,
+    /// `x` 为相对锚点字符行内 X 位置的偏移（pt，可为负）
+    Character,
+}
+
+impl AnchorHRelative {
+    #[must_use]
+    pub const fn is_page(&self) -> bool {
+        matches!(self, Self::Page)
+    }
+}
+
+/// DOCX 浮动锚点的垂直定位参照模式（保持 schemaVersion = 9 的可选增强字段）
+#[derive(Debug, Clone, Copy, Serialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AnchorVRelative {
+    /// `y` 为相对锚点段落顶部的偏移（pt，可为负；默认值，不序列化）
+    #[default]
+    Paragraph,
+    /// `y` 为相对页面顶部的绝对坐标（pt，可为负）
+    Page,
+    /// `y` 为相对锚点字符所在行顶部的偏移（pt，可为负）
+    Line,
+}
+
+impl AnchorVRelative {
+    #[must_use]
+    pub const fn is_paragraph(&self) -> bool {
+        matches!(self, Self::Paragraph)
+    }
+}
+
 /// 判断单个字符是否属于东亚文字范围（CJK 表意文字、假名、谚文及全角符号）
 #[must_use]
 pub const fn is_east_asian_char(c: char) -> bool {
@@ -389,6 +427,15 @@ pub struct Element {
     pub dist_left: f32,
     #[serde(skip_serializing_if = "is_zero_f32")]
     pub dist_right: f32,
+    /// DOCX 浮动锚点水平参照模式（默认 Page 表示 `x` 已为页面坐标，不序列化）
+    #[serde(skip_serializing_if = "AnchorHRelative::is_page")]
+    pub anchor_h_relative: AnchorHRelative,
+    /// DOCX 浮动锚点垂直参照模式（默认 Paragraph 表示 `y` 相对锚点段落顶部，不序列化）
+    #[serde(skip_serializing_if = "AnchorVRelative::is_paragraph")]
+    pub anchor_v_relative: AnchorVRelative,
+    /// DOCX 浮动锚点在紧随其后的锚点段落中的 UTF-16 字符偏移（仅按字符/行相对定位时写入）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor_char_offset: Option<u32>,
     /// 元素级超链接目标（外部白名单 URL 或 `#slide:` / `#block:` / `#sheet:` 内部跳转）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
@@ -437,6 +484,9 @@ impl Default for Element {
             dist_bottom: 0.0,
             dist_left: 0.0,
             dist_right: 0.0,
+            anchor_h_relative: AnchorHRelative::Page,
+            anchor_v_relative: AnchorVRelative::Paragraph,
+            anchor_char_offset: None,
             link: None,
             page_break_before: false,
         }

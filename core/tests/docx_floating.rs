@@ -1,6 +1,6 @@
 pub mod support;
 
-use jz_office_core::model::{Document, ElementType, WrapMode};
+use jz_office_core::model::{AnchorHRelative, AnchorVRelative, Document, ElementType, WrapMode};
 use jz_office_core::parse_reader;
 use std::io::Cursor;
 use support::checks;
@@ -408,5 +408,57 @@ fn transparent_autofit_nowrap_wsp_textbox_autofits_and_centers_paragraph() -> Te
     assert_eq!(box_el.paragraphs.len(), 1);
     assert_eq!(box_el.paragraphs[0].alignment, 1);
     assert_eq!(checks::text(&box_el.paragraphs), "1");
+    Ok(())
+}
+
+#[test]
+fn parses_character_and_line_anchors_with_negative_offsets_and_utf16_position() -> TestResult {
+    let seal = anchor_image_xml(
+        r#"behindDoc="0""#,
+        r#"<wp:positionH relativeFrom="character"><wp:posOffset>-1024800</wp:posOffset></wp:positionH>"#,
+        r#"<wp:positionV relativeFrom="paragraph"><wp:posOffset>-720000</wp:posOffset></wp:positionV>"#,
+        r#"<wp:wrapNone/>"#,
+    );
+    let line_anchor = anchor_image_xml(
+        r#"behindDoc="1""#,
+        r#"<wp:positionH relativeFrom="page"><wp:posOffset>127000</wp:posOffset></wp:positionH>"#,
+        r#"<wp:positionV relativeFrom="line"><wp:posOffset>-127000</wp:posOffset></wp:positionV>"#,
+        r#"<wp:wrapNone/>"#,
+    );
+    let page_anchor = anchor_image_xml(
+        r#"behindDoc="0""#,
+        r#"<wp:positionH relativeFrom="page"><wp:posOffset>254000</wp:posOffset></wp:positionH>"#,
+        r#"<wp:positionV relativeFrom="margin"><wp:posOffset>127000</wp:posOffset></wp:positionV>"#,
+        r#"<wp:wrapNone/>"#,
+    );
+
+    let body = format!(
+        r#"<w:p><w:r><w:t xml:space="preserve">    （盖章）</w:t></w:r>{seal}</w:p>
+<w:p><w:r><w:t>ab</w:t></w:r>{line_anchor}<w:r><w:t>cd</w:t></w:r></w:p>
+<w:p>{page_anchor}</w:p>"#
+    );
+    let doc = parse_docx(&body)?;
+    assert_eq!(doc.blocks.len(), 5);
+
+    let seal_el = &doc.blocks[0];
+    assert_eq!(seal_el.anchor_h_relative, AnchorHRelative::Character);
+    assert_eq!(seal_el.anchor_v_relative, AnchorVRelative::Paragraph);
+    assert_eq!(seal_el.anchor_char_offset, Some(8));
+    checks::near(seal_el.x, -1024800.0 / 12700.0);
+    checks::near(seal_el.y, -720000.0 / 12700.0);
+
+    let line_el = &doc.blocks[2];
+    assert_eq!(line_el.anchor_h_relative, AnchorHRelative::Page);
+    assert_eq!(line_el.anchor_v_relative, AnchorVRelative::Line);
+    assert_eq!(line_el.anchor_char_offset, Some(2));
+    checks::near(line_el.x, 10.0);
+    checks::near(line_el.y, -10.0);
+
+    let page_el = &doc.blocks[4];
+    assert_eq!(page_el.anchor_h_relative, AnchorHRelative::Page);
+    assert_eq!(page_el.anchor_v_relative, AnchorVRelative::Page);
+    assert_eq!(page_el.anchor_char_offset, None);
+    checks::near(page_el.x, 20.0);
+    checks::near(page_el.y, 82.0);
     Ok(())
 }
