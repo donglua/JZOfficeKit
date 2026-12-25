@@ -13,6 +13,10 @@
 
 - **可配置限额（`core`）**：新增 `ParseLimits` 与 `parse_path_with_limits` / `parse_reader_with_limits` / `parse_path_with_limits_to_json` 入口，默认值与此前硬编码逐项一致：输入字节 128 MiB、解压总大小 256 MiB、表格行数 500 / 列数 32、工作表行数 10,000 / 列数 256；新增图片总像素计量（默认 2 亿像素，核心只读图片文件头取声明尺寸、不解码像素，作为平台解码前的纵深防线）。超限返回类型化错误 `Error::LimitExceeded(LimitError { kind, limit, actual })`，`kind` 区分七类限额，解析干净失败不 panic；CSV 保持既有截断语义，`ParseLimits` 只能收紧其上限。未在 `ParseLimits` 中的内部一致性上限（文本字节、块计数、样式数等）维持原有行为。
 
+### 修复
+
+- **macOS 显式换行段落排版（`viewer-macos`）**：`<w:br/>` 在模型层转换为段内 `\n`，此前 macOS 排版把含 `\n` 的整段直接交给 CoreText 折行——`CTTypesetterSuggestLineBreak` 不保证在 `\n` 处断行，相邻行可被合并为一个 `CTLine`；且两端对齐段落中除末行外的每一行都被 `CTLineCreateJustifiedLine` 拉伸，br 结尾的行（代码块、注释行）被撑满整行宽、等宽对齐丢失。现改为先按 `\n` 切分行段、段内按宽度折行（与鸿蒙端实现一致），br 结尾行不参与两端拉伸；行高下限取行内各 Run 字体的 ascent+descent，避免 CTLine 排版边界偏小时相邻行字形侵入。选区模型同步采用相同切分，保证选区几何与渲染逐行一致。
+
 ## 0.21.1
 
 发布页面：[v0.21.1 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.21.1)。
