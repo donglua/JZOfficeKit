@@ -1,13 +1,17 @@
 # 更新日志
 
-## 未发布（0.22 计划）
+## 0.22.0（未发布）
 
-以下为计划项，尚未实现（来源：Issue #1）。
+本版本为全文搜索补齐语义锚点与检索选项，并把分散在各解析器中的资源限额收敛为可配置的类型化限额；`schemaVersion` 保持 **9** 不变（搜索命中是独立 JSON 协议，不属于文档模型）。
 
-### 计划
+### 搜索
 
-- **文档内搜索**：在已解析文档模型上提供文本搜索与命中定位，覆盖 DOCX / PPTX / XLSX 正文。
-- **限额可配置**：文件大小、表格行列与单元格数量等解析限额改为可配置，保留保守默认值作为防 zip-bomb 安全边界，不直接取消上限。
+- **语义锚点（`core`）**：全文检索（0.20 起已有，覆盖 DOCX / PPTX / XLSX 正文）本版补齐命中位置——DOCX 命中新增 `region`（`HEADER` / `BODY` / `FOOTER`）与 `blockIndex`（区域内块序号）两个可选字段，与既有段落序号、行列与 UTF-16 字符区间一起构成完整语义位置；`elementIndex` 的三区合并流语义不变，三端既有高亮协议不受影响。该语义位置即 0.23 批注锚点的定位契约，索引条目按语义位置存储而非页码/矩形。PDF 无文本层，不在搜索范围内。
+- **检索选项（`core`）**：新增 `SearchOptions`（`caseSensitive` / `wholeWord`，默认均为关，即原有忽略大小写子串行为）与 `search_document_with_options` / `search_path_with_options` / `search_path_with_options_to_json` / `Document::search_with_options`；索引与选项无关，缓存索引可跨选项复用。
+
+### 限额
+
+- **可配置限额（`core`）**：新增 `ParseLimits` 与 `parse_path_with_limits` / `parse_reader_with_limits` / `parse_path_with_limits_to_json` 入口，默认值与此前硬编码逐项一致：输入字节 128 MiB、解压总大小 256 MiB、表格行数 500 / 列数 32、工作表行数 10,000 / 列数 256；新增图片总像素计量（默认 2 亿像素，核心只读图片文件头取声明尺寸、不解码像素，作为平台解码前的纵深防线）。超限返回类型化错误 `Error::LimitExceeded(LimitError { kind, limit, actual })`，`kind` 区分七类限额，解析干净失败不 panic；CSV 保持既有截断语义，`ParseLimits` 只能收紧其上限。未在 `ParseLimits` 中的内部一致性上限（文本字节、块计数、样式数等）维持原有行为。
 
 ## 0.21.1
 
