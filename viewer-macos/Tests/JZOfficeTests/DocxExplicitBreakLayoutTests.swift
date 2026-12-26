@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import CoreGraphics
+import CoreText
 import AppKit
 @testable import JZOffice
 
@@ -177,6 +178,49 @@ struct DocxExplicitBreakLayoutTests {
         let (bytes, pixelWidth, pixelHeight) = renderBlock(
             paragraphs: [para], width: 500, height: ceil(totalH), scale: 2
         )
+
+        // ===== DIAG BEGIN（临时诊断，定位字形带合并原因后删除） =====
+        func f2(_ v: CGFloat) -> String { String(format: "%.2f", Double(v)) }
+        print("DIAG os=\(ProcessInfo.processInfo.operatingSystemVersionString)")
+        let families = NSFontManager.shared.availableFontFamilies
+        print("DIAG families: Consolas installed=\(families.contains("Consolas")) Calibri installed=\(families.contains("Calibri")) total=\(families.count)")
+        for face in ["Consolas", "Calibri"] {
+            let font = CGElementDrawer.resolveNSFont(face: face, size: 9, bold: false, italic: false)
+            print("DIAG font face=\(face) -> name=\(font.fontName) family=\(font.familyName ?? "?") asc=\(f2(font.ascender)) desc=\(f2(font.descender)) leading=\(f2(font.leading)) capH=\(f2(font.capHeight)) xH=\(f2(font.xHeight))")
+        }
+        let diagLines = CGElementDrawer.layoutParagraphs([para], availableWidth: 500, wrap: true)
+        print("DIAG totalH=\(f2(totalH)) pixelW=\(pixelWidth) pixelH=\(pixelHeight) lines=\(diagLines.count)")
+        // 按 drawLaidOutLines 的推进方式复现每行理论行框与字形墨迹框（pt，元素左上原点）
+        var curY: CGFloat = 0
+        var inkBoxes: [(top: CGFloat, bottom: CGFloat)] = []
+        for (i, line) in diagLines.enumerated() {
+            curY += line.before
+            let lineTop = curY
+            let pad = max(0, (line.height - (line.ascent + line.descent)) / 2.0)
+            let baseline = lineTop + line.ascent + pad
+            let gb = CTLineGetBoundsWithOptions(line.ctLine, CTLineBoundsOptions.useGlyphPathBounds)
+            let inkTop = baseline - gb.maxY
+            let inkBottom = baseline - gb.minY
+            inkBoxes.append((inkTop, inkBottom))
+            print("DIAG line[\(i)] text=\(lineText(of: para, line: line)) range=\(line.localCharRange.location)+\(line.localCharRange.length) asc=\(f2(line.ascent)) desc=\(f2(line.descent)) h=\(f2(line.height)) before=\(f2(line.before)) after=\(f2(line.after)) lineTop=\(f2(lineTop)) baseline=\(f2(baseline)) glyphBounds(y=\(f2(gb.origin.y)),h=\(f2(gb.height))) inkTop=\(f2(inkTop))pt/\(f2(inkTop * 2))px inkBottom=\(f2(inkBottom))pt/\(f2(inkBottom * 2))px inkH=\(f2(inkBottom - inkTop))pt")
+            curY += line.height + line.after
+        }
+        for i in 0..<(inkBoxes.count - 1) {
+            let gap = inkBoxes[i + 1].top - inkBoxes[i].bottom
+            print("DIAG inkgap[\(i)->\(i + 1)] = \(f2(gap))pt / \(f2(gap * 2))px")
+        }
+        // 逐像素行文本像素计数（完整行剖面）
+        var rowCounts: [Int] = []
+        for y in 0..<pixelHeight {
+            var c = 0
+            for x in 0..<pixelWidth where isTextPixel(bytes, pixelWidth: pixelWidth, x: x, y: y) { c += 1 }
+            rowCounts.append(c)
+        }
+        var rowProfile: [String] = []
+        for (y, c) in rowCounts.enumerated() { rowProfile.append("\(y):\(c)") }
+        print("DIAG rowTextPixelCounts \(rowProfile.joined(separator: " "))")
+        // ===== DIAG END =====
+
         // 逐行扫描含文本像素的行带；相隔 <= 2 个空行视为同一带（抗锯齿桥接）
         var bands: [(top: Int, bottom: Int)] = []
         var y = 0
@@ -201,6 +245,14 @@ struct DocxExplicitBreakLayoutTests {
                 y = bottom + 1
             } else {
                 y += 1
+            }
+        }
+        // DIAG：检出带明细（px 与 pt）
+        for (i, band) in bands.enumerated() {
+            let hPx = band.bottom - band.top + 1
+            print("DIAG band[\(i)] top=\(band.top)px/\(f2(CGFloat(band.top) / 2))pt bottom=\(band.bottom)px height=\(hPx)px/\(f2(CGFloat(hPx) / 2))pt")
+            if i + 1 < bands.count {
+                print("DIAG bandgap[\(i)->\(i + 1)] emptyRows=\(bands[i + 1].top - band.bottom - 1)px")
             }
         }
         #expect(bands.count == Self.codeLineTexts.count)
