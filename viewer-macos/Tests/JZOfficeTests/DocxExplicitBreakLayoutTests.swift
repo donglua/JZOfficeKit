@@ -181,15 +181,20 @@ struct DocxExplicitBreakLayoutTests {
 
         // ===== DIAG BEGIN（临时诊断，定位字形带合并原因后删除） =====
         func f2(_ v: CGFloat) -> String { String(format: "%.2f", Double(v)) }
-        print("DIAG os=\(ProcessInfo.processInfo.operatingSystemVersionString)")
+        // 同时以 workflow command 形式输出，使诊断进入 check-run annotations（日志下载需管理员权限，annotations 可公开读取）
+        func diag(_ msg: String) {
+            print("DIAG \(msg)")
+            print("::notice::DIAG \(msg)")
+        }
+        diag("os=\(ProcessInfo.processInfo.operatingSystemVersionString)")
         let families = NSFontManager.shared.availableFontFamilies
-        print("DIAG families: Consolas installed=\(families.contains("Consolas")) Calibri installed=\(families.contains("Calibri")) total=\(families.count)")
+        diag("families: Consolas installed=\(families.contains("Consolas")) Calibri installed=\(families.contains("Calibri")) total=\(families.count)")
         for face in ["Consolas", "Calibri"] {
             let font = CGElementDrawer.resolveNSFont(face: face, size: 9, bold: false, italic: false)
-            print("DIAG font face=\(face) -> name=\(font.fontName) family=\(font.familyName ?? "?") asc=\(f2(font.ascender)) desc=\(f2(font.descender)) leading=\(f2(font.leading)) capH=\(f2(font.capHeight)) xH=\(f2(font.xHeight))")
+            diag("font face=\(face) -> name=\(font.fontName) family=\(font.familyName ?? "?") asc=\(f2(font.ascender)) desc=\(f2(font.descender)) leading=\(f2(font.leading)) capH=\(f2(font.capHeight)) xH=\(f2(font.xHeight))")
         }
         let diagLines = CGElementDrawer.layoutParagraphs([para], availableWidth: 500, wrap: true)
-        print("DIAG totalH=\(f2(totalH)) pixelW=\(pixelWidth) pixelH=\(pixelHeight) lines=\(diagLines.count)")
+        diag("totalH=\(f2(totalH)) pixelW=\(pixelWidth) pixelH=\(pixelHeight) lines=\(diagLines.count)")
         // 按 drawLaidOutLines 的推进方式复现每行理论行框与字形墨迹框（pt，元素左上原点）
         var curY: CGFloat = 0
         var inkBoxes: [(top: CGFloat, bottom: CGFloat)] = []
@@ -202,12 +207,12 @@ struct DocxExplicitBreakLayoutTests {
             let inkTop = baseline - gb.maxY
             let inkBottom = baseline - gb.minY
             inkBoxes.append((inkTop, inkBottom))
-            print("DIAG line[\(i)] text=\(lineText(of: para, line: line)) range=\(line.localCharRange.location)+\(line.localCharRange.length) asc=\(f2(line.ascent)) desc=\(f2(line.descent)) h=\(f2(line.height)) before=\(f2(line.before)) after=\(f2(line.after)) lineTop=\(f2(lineTop)) baseline=\(f2(baseline)) glyphBounds(y=\(f2(gb.origin.y)),h=\(f2(gb.height))) inkTop=\(f2(inkTop))pt/\(f2(inkTop * 2))px inkBottom=\(f2(inkBottom))pt/\(f2(inkBottom * 2))px inkH=\(f2(inkBottom - inkTop))pt")
+            diag("line[\(i)] text=\(lineText(of: para, line: line)) range=\(line.localCharRange.location)+\(line.localCharRange.length) asc=\(f2(line.ascent)) desc=\(f2(line.descent)) h=\(f2(line.height)) before=\(f2(line.before)) after=\(f2(line.after)) lineTop=\(f2(lineTop)) baseline=\(f2(baseline)) glyphBounds(y=\(f2(gb.origin.y)),h=\(f2(gb.height))) inkTop=\(f2(inkTop))pt/\(f2(inkTop * 2))px inkBottom=\(f2(inkBottom))pt/\(f2(inkBottom * 2))px inkH=\(f2(inkBottom - inkTop))pt")
             curY += line.height + line.after
         }
         for i in 0..<(inkBoxes.count - 1) {
             let gap = inkBoxes[i + 1].top - inkBoxes[i].bottom
-            print("DIAG inkgap[\(i)->\(i + 1)] = \(f2(gap))pt / \(f2(gap * 2))px")
+            diag("inkgap[\(i)->\(i + 1)] = \(f2(gap))pt / \(f2(gap * 2))px")
         }
         // 逐像素行文本像素计数（完整行剖面）
         var rowCounts: [Int] = []
@@ -218,7 +223,10 @@ struct DocxExplicitBreakLayoutTests {
         }
         var rowProfile: [String] = []
         for (y, c) in rowCounts.enumerated() { rowProfile.append("\(y):\(c)") }
-        print("DIAG rowTextPixelCounts \(rowProfile.joined(separator: " "))")
+        for chunkStart in stride(from: 0, to: rowProfile.count, by: 40) {
+            let chunk = rowProfile[chunkStart..<min(chunkStart + 40, rowProfile.count)]
+            diag("rowTextPixelCounts[\(chunkStart)...] \(chunk.joined(separator: " "))")
+        }
         // ===== DIAG END =====
 
         // 逐行扫描含文本像素的行带；相隔 <= 2 个空行视为同一带（抗锯齿桥接）
@@ -250,9 +258,9 @@ struct DocxExplicitBreakLayoutTests {
         // DIAG：检出带明细（px 与 pt）
         for (i, band) in bands.enumerated() {
             let hPx = band.bottom - band.top + 1
-            print("DIAG band[\(i)] top=\(band.top)px/\(f2(CGFloat(band.top) / 2))pt bottom=\(band.bottom)px height=\(hPx)px/\(f2(CGFloat(hPx) / 2))pt")
+            diag("band[\(i)] top=\(band.top)px/\(f2(CGFloat(band.top) / 2))pt bottom=\(band.bottom)px height=\(hPx)px/\(f2(CGFloat(hPx) / 2))pt")
             if i + 1 < bands.count {
-                print("DIAG bandgap[\(i)->\(i + 1)] emptyRows=\(bands[i + 1].top - band.bottom - 1)px")
+                diag("bandgap[\(i)->\(i + 1)] emptyRows=\(bands[i + 1].top - band.bottom - 1)px")
             }
         }
         #expect(bands.count == Self.codeLineTexts.count)
