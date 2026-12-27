@@ -179,7 +179,7 @@ struct DocxExplicitBreakLayoutTests {
             paragraphs: [para], width: 500, height: ceil(totalH), scale: 2
         )
 
-        // ===== DIAG BEGIN（临时诊断，定位字形带合并原因后删除） =====
+        // ===== DIAG BEGIN（临时诊断，定位字形带合并原因后删除；run 51983945232 的 macOS job 排队约 50 分钟未分配 runner 被取消，本次推送为换一轮队列重试） =====
         func f2(_ v: CGFloat) -> String { String(format: "%.2f", Double(v)) }
         // 同时以 workflow command 形式输出，使诊断进入 check-run annotations（日志下载需管理员权限，annotations 可公开读取）
         func diag(_ msg: String) {
