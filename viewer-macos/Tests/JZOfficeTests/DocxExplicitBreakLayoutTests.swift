@@ -177,7 +177,8 @@ struct DocxExplicitBreakLayoutTests {
         let (bytes, pixelWidth, pixelHeight) = renderBlock(
             paragraphs: [para], width: 500, height: ceil(totalH), scale: 2
         )
-        // 逐行扫描含文本像素的行带；相隔 <= 2 个空行视为同一带（抗锯齿桥接）
+        // 逐行扫描含文本像素的行带；相隔 <= 1 个空行视为同一带（抗锯齿桥接）。
+        // 容差须小于 2：真实行间最小间隙为 2 个全空行且间隙内无桥接像素，容差取 2 会把相邻两行误合并成一条带。
         var bands: [(top: Int, bottom: Int)] = []
         var y = 0
         while y < pixelHeight {
@@ -193,7 +194,7 @@ struct DocxExplicitBreakLayoutTests {
                         gap = 0
                     } else {
                         gap += 1
-                        if gap > 2 { break }
+                        if gap > 1 { break }
                     }
                     probe += 1
                 }
