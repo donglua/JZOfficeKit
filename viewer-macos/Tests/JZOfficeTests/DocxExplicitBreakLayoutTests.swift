@@ -179,12 +179,26 @@ struct DocxExplicitBreakLayoutTests {
             paragraphs: [para], width: 500, height: ceil(totalH), scale: 2
         )
 
-        // ===== DIAG BEGIN（临时诊断，定位字形带合并原因后删除；run 51983945232 的 macOS job 排队约 50 分钟未分配 runner 被取消，本次推送为换一轮队列重试） =====
+        // ===== DIAG BEGIN（临时诊断，定位字形带合并原因后删除；run 52029542887 的 macOS job 已跑起来并复现失败，但 GitHub 每 step 只记录前 10 条 workflow command 注解，后段的带明细/行剖面被截断；本次改为先攒齐、按优先级冲刷，并新增逐行有无文本像素的位图串） =====
         func f2(_ v: CGFloat) -> String { String(format: "%.2f", Double(v)) }
-        // 同时以 workflow command 形式输出，使诊断进入 check-run annotations（日志下载需管理员权限，annotations 可公开读取）
+        // 诊断先攒进缓冲区（print 照常打日志），扫描出带后由 diagFlush 按优先级以 workflow command 形式冲刷进 check-run annotations（日志下载需管理员权限，annotations 可公开读取）
+        var diagBuffer: [String] = []
         func diag(_ msg: String) {
             print("DIAG \(msg)")
-            print("::notice::DIAG \(msg)")
+            diagBuffer.append(msg)
+        }
+        func diagFlush() {
+            let priority: (String) -> Int = { msg in
+                if msg.hasPrefix("band[") { return 0 }
+                if msg.hasPrefix("rowHasText") { return 1 }
+                if msg.hasPrefix("line[5]") || msg.hasPrefix("line[6]") { return 2 }
+                if msg.hasPrefix("inkgap") { return 3 }
+                return 4
+            }
+            let ordered = diagBuffer.enumerated()
+                .sorted { (priority($0.element), $0.offset) < (priority($1.element), $1.offset) }
+                .map(\.element)
+            for msg in ordered.prefix(10) { print("::notice::DIAG \(msg)") }
         }
         diag("os=\(ProcessInfo.processInfo.operatingSystemVersionString)")
         let families = NSFontManager.shared.availableFontFamilies
@@ -227,6 +241,8 @@ struct DocxExplicitBreakLayoutTests {
             let chunk = rowProfile[chunkStart..<min(chunkStart + 40, rowProfile.count)]
             diag("rowTextPixelCounts[\(chunkStart)...] \(chunk.joined(separator: " "))")
         }
+        // 逐行有无文本像素的位图串（1=有文本像素）：一条消息看清全部带与空行间隙
+        diag("rowHasText \(rowCounts.map { $0 > 0 ? "1" : "0" }.joined())")
         // ===== DIAG END =====
 
         // 逐行扫描含文本像素的行带；相隔 <= 2 个空行视为同一带（抗锯齿桥接）
@@ -263,6 +279,7 @@ struct DocxExplicitBreakLayoutTests {
                 diag("bandgap[\(i)->\(i + 1)] emptyRows=\(bands[i + 1].top - band.bottom - 1)px")
             }
         }
+        diagFlush()
         #expect(bands.count == Self.codeLineTexts.count)
         // 2x 缩放下单行字形带约 20~24px；两行字形叠进同一带会接近翻倍
         for band in bands {
