@@ -1,6 +1,8 @@
 # 更新日志
 
-## 0.22.0（未发布）
+## 0.22.0
+
+发布页面：[v0.22.0 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.22.0)。
 
 本版本为全文搜索补齐语义锚点与检索选项，并把分散在各解析器中的资源限额收敛为可配置的类型化限额；`schemaVersion` 保持 **9** 不变（搜索命中是独立 JSON 协议，不属于文档模型）。
 
