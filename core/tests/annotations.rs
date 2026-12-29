@@ -155,6 +155,7 @@ fn migration_from_v0_upgrades_without_data_loss() -> TestResult {
             assert_eq!(anchor.quoted_text, "营收同比增长百分之二十");
             assert_eq!(anchor.start_char, 5);
         }
+        other => panic!("expected docx anchor, got {other:?}"),
     }
     Ok(())
 }

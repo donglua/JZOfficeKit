@@ -1,0 +1,487 @@
+// Donglu Huang (donglua)
+pub mod support;
+
+use jz_office_core::annotations::{
+    relocate_pptx_anchor, relocate_xlsx_anchor, Anchor, Annotation, AnnotationFilter,
+    AnnotationKind, AnnotationSidecar, AnnotationStatus, PdfAnchor, PptxAnchor, RelocationStatus,
+    Reply, StructuredLocator, XlsxAnchor,
+};
+use jz_office_core::model::Document;
+use jz_office_core::{parse_reader, Error};
+use std::io::Cursor;
+use support::package::{archive, replace, Parts, TestResult};
+use support::{pptx, xlsx};
+
+const QUOTE: &str = "营收同比增长百分之二十";
+const TARGET: &str = "说明：营收同比增长百分之二十，超出预期。";
+
+// ---------------------------------------------------------------------------
+// XLSX 锚点
+// ---------------------------------------------------------------------------
+
+fn cell(reference: &str, text: &str) -> String {
+    format!(r#"<c r="{reference}" t="inlineStr"><is><t>{text}</t></is></c>"#)
+}
+
+fn xlsx_document(rows: &str) -> TestResult<Document> {
+    let mut parts = xlsx::parts();
+    replace(
+        &mut parts,
+        "xl/worksheets/sheet1.xml",
+        &xlsx::sheet(&format!("<sheetData>{rows}</sheetData>")),
+    );
+    Ok(parse_reader(Cursor::new(archive(&parts)?))?)
+}
+
+fn base_xlsx() -> TestResult<Document> {
+    xlsx_document(&format!(
+        "<row r=\"1\">{}{}</row>",
+        cell("A1", "项目"),
+        cell("B1", TARGET),
+    ))
+}
+
+fn capture_xlsx(document: &Document) -> TestResult<XlsxAnchor> {
+    let hits = document.search(QUOTE);
+    assert_eq!(hits.len(), 1, "fixture must contain exactly one quote hit");
+    let hit = &hits[0];
+    Ok(XlsxAnchor::capture(
+        document,
+        &StructuredLocator::from(hit),
+        hit.start_char,
+        hit.end_char,
+    )?)
+}
+
+#[test]
+fn xlsx_anchor_capture_and_round_trip() -> TestResult {
+    let document = base_xlsx()?;
+    let anchor = capture_xlsx(&document)?;
+    assert_eq!(anchor.quoted_text, QUOTE);
+    assert_eq!(anchor.sheet_name, "Data");
+    assert_eq!(anchor.cell_ref, "B1");
+    assert_eq!(anchor.row, 0);
+    assert_eq!(anchor.column, 1);
+    assert_eq!(anchor.ext.sheet_name.as_deref(), Some("Data"));
+
+    let mut sidecar = AnnotationSidecar::new(Some("book.xlsx".to_string()));
+    let mut item = sample_annotation("ann-xlsx");
+    item.anchor = Some(Anchor::Xlsx(anchor));
+    sidecar.insert(item)?;
+    let restored = AnnotationSidecar::from_json(&sidecar.to_json()?)?;
+    assert_eq!(restored, sidecar);
+    Ok(())
+}
+
+#[test]
+fn xlsx_relocation_follows_inserted_row() -> TestResult {
+    let before = base_xlsx()?;
+    let anchor = capture_xlsx(&before)?;
+
+    // 在目标行上方插入一整行：单元格整体下移，引用文本不变。
+    let after = xlsx_document(&format!(
+        "<row r=\"1\">{}</row><row r=\"2\">{}{}</row>",
+        cell("A1", "新增行"),
+        cell("A2", "项目"),
+        cell("B2", TARGET),
+    ))?;
+    let result = relocate_xlsx_anchor(&anchor, &after);
+    assert_eq!(result.status, RelocationStatus::Located);
+    let relocated = result.anchor.ok_or("relocated anchor missing")?;
+    assert_eq!(relocated.row, 1);
+    assert_eq!(relocated.cell_ref, "B2");
+    assert_eq!(relocated.quoted_text, QUOTE);
+    Ok(())
+}
+
+#[test]
+fn xlsx_relocation_orphans_when_quote_removed() -> TestResult {
+    let before = base_xlsx()?;
+    let anchor = capture_xlsx(&before)?;
+
+    let after = xlsx_document(&format!(
+        "<row r=\"1\">{}{}</row>",
+        cell("A1", "项目"),
+        cell("B1", "说明：整体情况已经完全改写。"),
+    ))?;
+    let result = relocate_xlsx_anchor(&anchor, &after);
+    assert_eq!(result.status, RelocationStatus::Orphaned);
+    assert!(result.anchor.is_none());
+    Ok(())
+}
+
+#[test]
+fn xlsx_relocation_orphans_when_ambiguous() -> TestResult {
+    let before = base_xlsx()?;
+    let anchor = capture_xlsx(&before)?;
+
+    // 原单元格引用消失，另外两个单元格出现与原上下文完全相同的引用：
+    // 两个候选无法消歧，应判孤立而不是随便挑一个。
+    let after = xlsx_document(&format!(
+        "<row r=\"1\">{}{}</row><row r=\"3\">{}</row><row r=\"4\">{}</row>",
+        cell("A1", "项目"),
+        cell("B1", "说明：数据待补充。"),
+        cell("C3", TARGET),
+        cell("D4", TARGET),
+    ))?;
+    let result = relocate_xlsx_anchor(&anchor, &after);
+    assert_eq!(result.status, RelocationStatus::Orphaned);
+    assert!(result.anchor.is_none());
+    Ok(())
+}
+
+#[test]
+fn xlsx_relocation_uses_context_to_disambiguate() -> TestResult {
+    let before = base_xlsx()?;
+    let anchor = capture_xlsx(&before)?;
+
+    // 原单元格引用消失；两个新候选里只有一个与原上下文一致，应定位到它。
+    let after = xlsx_document(&format!(
+        "<row r=\"1\">{}{}</row><row r=\"3\">{}</row><row r=\"4\">{}</row>",
+        cell("A1", "项目"),
+        cell("B1", "说明：数据待补充。"),
+        cell("C3", TARGET),
+        cell("D4", "备注：营收同比增长百分之二十。"),
+    ))?;
+    let result = relocate_xlsx_anchor(&anchor, &after);
+    assert_eq!(result.status, RelocationStatus::Located);
+    let relocated = result.anchor.ok_or("relocated anchor missing")?;
+    assert_eq!(relocated.cell_ref, "C3");
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// PPTX 锚点
+// ---------------------------------------------------------------------------
+
+fn replace_in_part(parts: &mut Parts, name: &str, from: &str, to: &str) {
+    for (path, bytes) in parts.iter_mut() {
+        if *path == name {
+            let text = match String::from_utf8(bytes.clone()) {
+                Ok(text) => text,
+                Err(_) => panic!("fixture part must be utf8"),
+            };
+            assert!(
+                text.contains(from),
+                "fixture part {name} must contain {from}"
+            );
+            *bytes = text.replace(from, to).into_bytes();
+            return;
+        }
+    }
+    panic!("fixture part missing: {name}");
+}
+
+fn pptx_document(first_title: &str, second_title: &str) -> TestResult<Document> {
+    let mut parts = pptx::parts();
+    replace_in_part(
+        &mut parts,
+        "ppt/slides/slide1.xml",
+        "Second English",
+        first_title,
+    );
+    replace_in_part(
+        &mut parts,
+        "ppt/slides/slide2.xml",
+        "First &#x4E2D;&#x6587;",
+        second_title,
+    );
+    Ok(parse_reader(Cursor::new(archive(&parts)?))?)
+}
+
+const PPTX_TARGET: &str = "目标段落：营收同比增长百分之二十，超出预期。";
+
+fn base_pptx() -> TestResult<Document> {
+    pptx_document(PPTX_TARGET, "结尾页，总结与展望。")
+}
+
+fn capture_pptx(document: &Document) -> TestResult<PptxAnchor> {
+    let hits = document.search(QUOTE);
+    assert_eq!(hits.len(), 1, "fixture must contain exactly one quote hit");
+    let hit = &hits[0];
+    Ok(PptxAnchor::capture(
+        document,
+        &StructuredLocator::from(hit),
+        hit.start_char,
+        hit.end_char,
+    )?)
+}
+
+#[test]
+fn pptx_anchor_capture_and_round_trip() -> TestResult {
+    let document = base_pptx()?;
+    let anchor = capture_pptx(&document)?;
+    assert_eq!(anchor.quoted_text, QUOTE);
+    assert_eq!(anchor.ext.page_index, Some(anchor.slide_index));
+
+    let mut sidecar = AnnotationSidecar::new(Some("deck.pptx".to_string()));
+    let mut item = sample_annotation("ann-pptx");
+    item.anchor = Some(Anchor::Pptx(anchor));
+    sidecar.insert(item)?;
+    let restored = AnnotationSidecar::from_json(&sidecar.to_json()?)?;
+    assert_eq!(restored, sidecar);
+    Ok(())
+}
+
+#[test]
+fn pptx_relocation_located_on_same_document() -> TestResult {
+    let document = base_pptx()?;
+    let anchor = capture_pptx(&document)?;
+    let result = relocate_pptx_anchor(&anchor, &document);
+    assert_eq!(result.status, RelocationStatus::Located);
+    let relocated = result.anchor.ok_or("relocated anchor missing")?;
+    assert_eq!(relocated.locator, anchor.locator);
+    Ok(())
+}
+
+#[test]
+fn pptx_relocation_follows_quote_to_other_slide() -> TestResult {
+    let before = base_pptx()?;
+    let anchor = capture_pptx(&before)?;
+
+    // 引用从原幻灯片消失、只在另一张幻灯片出现：唯一候选直接定位。
+    let after = pptx_document("目标段落：内容待补充。", PPTX_TARGET)?;
+    let result = relocate_pptx_anchor(&anchor, &after);
+    assert_eq!(result.status, RelocationStatus::Located);
+    let relocated = result.anchor.ok_or("relocated anchor missing")?;
+    assert_ne!(relocated.slide_index, anchor.slide_index);
+    assert_eq!(relocated.quoted_text, QUOTE);
+    Ok(())
+}
+
+#[test]
+fn pptx_relocation_orphans_when_quote_removed() -> TestResult {
+    let before = base_pptx()?;
+    let anchor = capture_pptx(&before)?;
+
+    let after = pptx_document("目标段落：整体已经完全改写。", "结尾页，总结与展望。")?;
+    let result = relocate_pptx_anchor(&anchor, &after);
+    assert_eq!(result.status, RelocationStatus::Orphaned);
+    assert!(result.anchor.is_none());
+    Ok(())
+}
+
+#[test]
+fn pptx_relocation_orphans_when_ambiguous() -> TestResult {
+    let before = base_pptx()?;
+    let anchor = capture_pptx(&before)?;
+
+    // 原幻灯片引用消失；另一张幻灯片的标题与表格单元格出现与原上下文
+    // 完全相同的引用，两个候选无法消歧，应判孤立。
+    let mut parts = pptx::parts();
+    replace_in_part(
+        &mut parts,
+        "ppt/slides/slide1.xml",
+        "Second English",
+        "目标段落：内容待补充。",
+    );
+    replace_in_part(
+        &mut parts,
+        "ppt/slides/slide2.xml",
+        "First &#x4E2D;&#x6587;",
+        PPTX_TARGET,
+    );
+    replace_in_part(&mut parts, "ppt/slides/slide2.xml", "Language", PPTX_TARGET);
+    let after = parse_reader(Cursor::new(archive(&parts)?))?;
+    let result = relocate_pptx_anchor(&anchor, &after);
+    assert_eq!(result.status, RelocationStatus::Orphaned);
+    assert!(result.anchor.is_none());
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// PDF 几何锚点（仅 sidecar）
+// ---------------------------------------------------------------------------
+
+#[test]
+fn pdf_anchor_round_trip() -> TestResult {
+    let pdf = PdfAnchor::new(2, [10.0, 20.0, 100.0, 50.0])?;
+    assert_eq!(pdf.ext.page_index, Some(2));
+    assert_eq!(pdf.ext.rect, Some([10.0, 20.0, 100.0, 50.0]));
+
+    let mut sidecar = AnnotationSidecar::new(Some("scan.pdf".to_string()));
+    let mut item = sample_annotation("ann-pdf");
+    item.anchor = Some(Anchor::Pdf(pdf));
+    sidecar.insert(item)?;
+    let json = sidecar.to_json()?;
+    assert!(
+        json.contains("\"pdf\""),
+        "sidecar json must tag the pdf variant"
+    );
+    let restored = AnnotationSidecar::from_json(&json)?;
+    assert_eq!(restored, sidecar);
+    Ok(())
+}
+
+#[test]
+fn pdf_anchor_validation_rejects_bad_rect() -> TestResult {
+    // 宽高非正、非有限值在构建时直接报错。
+    assert!(matches!(
+        PdfAnchor::new(0, [0.0, 0.0, 0.0, 10.0]),
+        Err(Error::InvalidAnnotation(_))
+    ));
+    assert!(matches!(
+        PdfAnchor::new(0, [0.0, 0.0, f32::NAN, 10.0]),
+        Err(Error::InvalidAnnotation(_))
+    ));
+    // ext 与本体口径漂移时 validate 报错，insert 也会拦下。
+    let drifted = PdfAnchor {
+        page_index: 0,
+        rect: [0.0, 0.0, 10.0, 10.0],
+        ext: jz_office_core::annotations::LocatorExtension {
+            page_index: Some(9),
+            ..Default::default()
+        },
+    };
+    assert!(matches!(
+        drifted.validate(),
+        Err(Error::InvalidAnnotation(_))
+    ));
+    let mut sidecar = AnnotationSidecar::new(None);
+    let mut item = sample_annotation("ann-pdf-bad");
+    item.anchor = Some(Anchor::Pdf(drifted));
+    assert!(matches!(
+        sidecar.insert(item),
+        Err(Error::InvalidAnnotation(_))
+    ));
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// 批注管理 API
+// ---------------------------------------------------------------------------
+
+fn sample_annotation(id: &str) -> Annotation {
+    Annotation {
+        id: id.to_string(),
+        author: "reviewer".to_string(),
+        created_at: "2026-12-29T10:00:00+08:00".to_string(),
+        modified_at: "2026-12-29T10:00:00+08:00".to_string(),
+        kind: AnnotationKind::Comment,
+        body: "正文".to_string(),
+        status: AnnotationStatus::Open,
+        deleted: false,
+        replies: Vec::new(),
+        anchor: None,
+    }
+}
+
+fn managed_sidecar() -> TestResult<AnnotationSidecar> {
+    let mut sidecar = AnnotationSidecar::new(Some("doc.docx".to_string()));
+    sidecar.insert(sample_annotation("a1"))?;
+    let mut resolved = sample_annotation("a2");
+    resolved.kind = AnnotationKind::Highlight;
+    resolved.status = AnnotationStatus::Resolved;
+    sidecar.insert(resolved)?;
+    sidecar.insert(sample_annotation("a3"))?;
+    Ok(sidecar)
+}
+
+#[test]
+fn management_list_filters_by_status_kind_and_deleted() -> TestResult {
+    let mut sidecar = managed_sidecar()?;
+    assert_eq!(sidecar.list(&AnnotationFilter::default()).len(), 3);
+    assert_eq!(
+        sidecar
+            .list(&AnnotationFilter {
+                status: Some(AnnotationStatus::Open),
+                ..Default::default()
+            })
+            .len(),
+        2
+    );
+    assert_eq!(
+        sidecar
+            .list(&AnnotationFilter {
+                kind: Some(AnnotationKind::Highlight),
+                ..Default::default()
+            })
+            .len(),
+        1
+    );
+
+    sidecar.soft_delete("a1", "2026-12-29T11:00:00+08:00")?;
+    // 默认口径不含软删；显式 include_deleted 才出现。
+    assert_eq!(sidecar.list(&AnnotationFilter::default()).len(), 2);
+    assert_eq!(
+        sidecar
+            .list(&AnnotationFilter {
+                include_deleted: true,
+                ..Default::default()
+            })
+            .len(),
+        3
+    );
+    assert_eq!(sidecar.active().count(), 2);
+    Ok(())
+}
+
+#[test]
+fn management_insert_rejects_duplicate_id() -> TestResult {
+    let mut sidecar = managed_sidecar()?;
+    assert!(matches!(
+        sidecar.insert(sample_annotation("a1")),
+        Err(Error::InvalidAnnotation(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn management_reply_resolve_reopen_and_soft_delete() -> TestResult {
+    let mut sidecar = managed_sidecar()?;
+
+    sidecar.reply_to(
+        "a3",
+        Reply {
+            id: "r1".to_string(),
+            author: "author".to_string(),
+            created_at: "2026-12-29T10:30:00+08:00".to_string(),
+            modified_at: "2026-12-29T10:30:00+08:00".to_string(),
+            body: "已处理。".to_string(),
+            deleted: false,
+        },
+    )?;
+    let a3 = sidecar.get("a3").ok_or("a3 missing")?;
+    assert_eq!(a3.replies.len(), 1);
+    assert_eq!(a3.modified_at, "2026-12-29T10:30:00+08:00");
+
+    sidecar.resolve("a3", "2026-12-29T10:40:00+08:00")?;
+    assert_eq!(
+        sidecar.get("a3").ok_or("a3 missing")?.status,
+        AnnotationStatus::Resolved
+    );
+    sidecar.reopen("a3", "2026-12-29T10:50:00+08:00")?;
+    let a3 = sidecar.get("a3").ok_or("a3 missing")?;
+    assert_eq!(a3.status, AnnotationStatus::Open);
+    assert_eq!(a3.modified_at, "2026-12-29T10:50:00+08:00");
+
+    // 不存在的 id 全部报错；软删后不能再回复或改状态；重复软删为无操作。
+    assert!(sidecar.reply_to("missing", sample_reply()).is_err());
+    assert!(sidecar
+        .resolve("missing", "2026-12-29T11:00:00+08:00")
+        .is_err());
+    assert!(sidecar
+        .soft_delete("missing", "2026-12-29T11:00:00+08:00")
+        .is_err());
+    sidecar.soft_delete("a3", "2026-12-29T11:00:00+08:00")?;
+    assert!(sidecar.get("a3").ok_or("a3 missing")?.deleted);
+    assert!(sidecar.reply_to("a3", sample_reply()).is_err());
+    assert!(sidecar.resolve("a3", "2026-12-29T11:10:00+08:00").is_err());
+    sidecar.soft_delete("a3", "2026-12-29T11:20:00+08:00")?;
+    assert_eq!(
+        sidecar.get("a3").ok_or("a3 missing")?.modified_at,
+        "2026-12-29T11:00:00+08:00"
+    );
+    Ok(())
+}
+
+fn sample_reply() -> Reply {
+    Reply {
+        id: "r-x".to_string(),
+        author: "author".to_string(),
+        created_at: "2026-12-29T11:00:00+08:00".to_string(),
+        modified_at: "2026-12-29T11:00:00+08:00".to_string(),
+        body: "回复".to_string(),
+        deleted: false,
+    }
+}
