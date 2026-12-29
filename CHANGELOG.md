@@ -7,6 +7,12 @@
 - **批注 sidecar（`core`）**：新增 `annotations` 模块——批注独立保存在原文档之外的 JSON sidecar 中，原文件保持只读。格式带 `schema_version`（当前 1）与逐级迁移链：旧版自动迁移，未知高版本明确报错（`Error::UnsupportedSidecarVersion`），不静默吞数据；写回走临时文件加重命名替换。批注模型含作者、时间、类型（高亮 / 文字批注）、正文、一层回复链、状态（open / resolved）与软删标记。格式决策见 ADR-0002。
 - **DOCX 锚点与重定位（`core`）**：锚点复用 0.22 语义位置契约（区域 + 块序号 + 段落序号 + UTF-16 字符区间），并保存引用原文片段、片段指纹与前后文；文档被编辑后按引用原文重定位（`relocate_docx_anchor`），改一个字或插入段落仍能跟到正确位置，原文消失或位置多义时判为孤立（orphaned）而不猜测错位。锚点同时携带结构化定位预留扩展（部件路径 / 工作表名 / 几何页与矩形，本批恒为空），供后续 xlsx / pptx / pdf 锚点批次填充。
 
+### 批注（0.23 批次 2）
+
+- **XLSX / PPTX 锚点与重定位（`core`）**：锚点扩展到电子表格与演示文稿——XLSX 锚点记录工作表名与单元格引用（`XlsxAnchor`，复用搜索命中的单元格定位口径），PPTX 锚点记录幻灯片序号与元素内文本位置（`PptxAnchor`）；两者均保存引用原文片段、指纹与前后文，文档编辑后按引用原文重定位（`relocate_xlsx_anchor` / `relocate_pptx_anchor`），可跟随插入行与幻灯片顺序变化，原文消失或位置多义时同样判为孤立（orphaned）而不猜测错位。sidecar `schema_version` 保持 1 不变：新增锚点变体是 ADR-0002 预定的加法扩展，既有 DOCX 锚点序列化形状不变。
+- **PDF 几何锚点（`core`，仅 sidecar）**：新增 `PdfAnchor`（页序号 + 矩形区域），供查看器层以同一 sidecar 格式记录 PDF 批注。`core` 不解析 PDF，只负责该变体的存储与校验（坐标为有限值、宽高为正、锚点本体与扩展字段一致），不提供原文重定位。
+- **批注管理 API（`core`）**：`AnnotationSidecar` 补齐查看器接入所需的操作面——按状态 / 类型 / 是否包含软删筛选的列表查询（`AnnotationFilter`、`list`，默认不含软删）、新增批注（`insert`，校验 id 唯一与 PDF 锚点合法性）、追加回复（`reply_to`）、解决与重开（`resolve` / `reopen`）、软删除（`soft_delete`，重复软删为无操作）；已软删的批注不可再回复或变更状态。
+
 ## 0.22.0
 
 发布页面：[v0.22.0 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.22.0)。
