@@ -1,0 +1,244 @@
+// Donglu Huang (donglua)
+pub mod support;
+
+use jz_office_core::annotations::{
+    relocate_docx_anchor, Anchor, Annotation, AnnotationKind, AnnotationSidecar, AnnotationStatus,
+    DocxAnchor, Reply, StructuredLocator,
+};
+use jz_office_core::model::Document;
+use jz_office_core::{parse_reader, Error};
+use std::io::Cursor;
+use support::{
+    docx,
+    package::{archive, replace, TestResult},
+};
+
+const P1: &str = "季度报告第一段，包含关键结论。";
+const P2: &str = "目标段落：营收同比增长百分之二十，超出预期。";
+const P3: &str = "结尾段落，总结与展望。";
+const QUOTE: &str = "营收同比增长百分之二十";
+
+fn document_xml(paragraphs: &[&str]) -> String {
+    let mut body = String::new();
+    for text in paragraphs {
+        body.push_str(&format!(
+            "<w:p><w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r></w:p>"
+        ));
+    }
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\n<w:body>{body}\n<w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>\n</w:body></w:document>"
+    )
+}
+
+fn parse_doc(paragraphs: &[&str]) -> TestResult<Document> {
+    let mut parts = docx::parts();
+    replace(&mut parts, "word/document.xml", &document_xml(paragraphs));
+    Ok(parse_reader(Cursor::new(archive(&parts)?))?)
+}
+
+/// 在文档中检索 QUOTE 并据命中位置捕获锚点（走 SearchMatch → StructuredLocator 的公开路径）。
+fn capture_quote_anchor(document: &Document) -> TestResult<DocxAnchor> {
+    let hits = document.search(QUOTE);
+    assert_eq!(hits.len(), 1, "fixture must contain exactly one quote hit");
+    let hit = &hits[0];
+    let locator = StructuredLocator::from(hit);
+    Ok(DocxAnchor::capture(
+        document,
+        &locator,
+        hit.start_char,
+        hit.end_char,
+    )?)
+}
+
+fn sample_annotation(anchor: DocxAnchor) -> Annotation {
+    Annotation {
+        id: "ann-1".to_string(),
+        author: "reviewer".to_string(),
+        created_at: "2026-12-29T10:00:00+08:00".to_string(),
+        modified_at: "2026-12-29T10:00:00+08:00".to_string(),
+        kind: AnnotationKind::Comment,
+        body: "这段结论需要复核数据来源。".to_string(),
+        status: AnnotationStatus::Open,
+        deleted: false,
+        replies: vec![Reply {
+            id: "reply-1".to_string(),
+            author: "author".to_string(),
+            created_at: "2026-12-29T10:05:00+08:00".to_string(),
+            modified_at: "2026-12-29T10:05:00+08:00".to_string(),
+            body: "已补上数据出处。".to_string(),
+            deleted: false,
+        }],
+        anchor: Some(Anchor::Docx(anchor)),
+    }
+}
+
+#[test]
+fn sidecar_round_trip_preserves_annotations() -> TestResult {
+    let document = parse_doc(&[P1, P2, P3])?;
+    let anchor = capture_quote_anchor(&document)?;
+    assert_eq!(anchor.quoted_text, QUOTE);
+
+    let mut sidecar = AnnotationSidecar::new(Some("report.docx".to_string()));
+    sidecar.add(sample_annotation(anchor));
+    let mut deleted = sample_annotation(capture_quote_anchor(&document)?);
+    deleted.id = "ann-2".to_string();
+    deleted.kind = AnnotationKind::Highlight;
+    deleted.deleted = true;
+    sidecar.add(deleted);
+
+    let json = sidecar.to_json()?;
+    let restored = AnnotationSidecar::from_json(&json)?;
+    assert_eq!(restored, sidecar);
+    assert_eq!(restored.active().count(), 1);
+    let first = restored.get("ann-1").ok_or("ann-1 missing")?;
+    assert_eq!(first.active_replies().count(), 1);
+    Ok(())
+}
+
+#[test]
+fn sidecar_save_and_load_path_round_trip() -> TestResult {
+    let document = parse_doc(&[P1, P2, P3])?;
+    let mut sidecar = AnnotationSidecar::new(Some("report.docx".to_string()));
+    sidecar.add(sample_annotation(capture_quote_anchor(&document)?));
+
+    let dir = std::env::temp_dir().join("jz-office-annotations-test");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("report.docx.annotations.json");
+    sidecar.save_path(&path)?;
+    let loaded = AnnotationSidecar::load_path(&path)?;
+    assert_eq!(loaded, sidecar);
+    std::fs::remove_file(&path)?;
+    Ok(())
+}
+
+#[test]
+fn migration_from_v0_upgrades_without_data_loss() -> TestResult {
+    // 0 版：无 schema_version，正文字段名为 text，无 kind/status/deleted/replies/modified_at。
+    let v0 = r#"{
+      "document_name": "legacy.docx",
+      "annotations": [
+        {
+          "id": "old-1",
+          "author": "reviewer",
+          "created_at": "2026-12-20T09:00:00+08:00",
+          "text": "旧版批注正文",
+          "anchor": {
+            "format": "docx",
+            "locator": {
+              "page_index": 0,
+              "element_index": 1,
+              "region": "body",
+              "block_index": 1,
+              "paragraph_index": 0
+            },
+            "start_char": 5,
+            "end_char": 16,
+            "quoted_text": "营收同比增长百分之二十",
+            "quote_hash": "0123456789abcdef",
+            "prefix": "目标段落：",
+            "suffix": "，超出预期。"
+          }
+        }
+      ]
+    }"#;
+    let sidecar = AnnotationSidecar::from_json(v0)?;
+    assert_eq!(sidecar.schema_version, 1);
+    let item = sidecar.get("old-1").ok_or("old-1 missing")?;
+    assert_eq!(item.body, "旧版批注正文");
+    assert_eq!(item.kind, AnnotationKind::Comment);
+    assert_eq!(item.status, AnnotationStatus::Open);
+    assert!(!item.deleted);
+    assert!(item.replies.is_empty());
+    assert_eq!(item.modified_at, item.created_at);
+    match item.anchor.as_ref().ok_or("anchor missing")? {
+        Anchor::Docx(anchor) => {
+            assert_eq!(anchor.quoted_text, "营收同比增长百分之二十");
+            assert_eq!(anchor.start_char, 5);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn unknown_newer_schema_version_is_rejected() -> TestResult {
+    let future = r#"{ "schema_version": 99, "annotations": [] }"#;
+    match AnnotationSidecar::from_json(future) {
+        Err(Error::UnsupportedSidecarVersion { found, supported }) => {
+            assert_eq!(found, 99);
+            assert_eq!(supported, 1);
+        }
+        other => panic!("expected UnsupportedSidecarVersion, got {other:?}"),
+    }
+    Ok(())
+}
+
+#[test]
+fn relocation_survives_single_char_edit_elsewhere() -> TestResult {
+    let before = parse_doc(&[P1, P2, P3])?;
+    let anchor = capture_quote_anchor(&before)?;
+
+    // 改一个字：第一段「结论」→「结论」中的「结」改为「接」，引用段落本身不动。
+    let edited_p1 = P1.replace('结', "接");
+    assert_ne!(edited_p1, P1);
+    let after = parse_doc(&[&edited_p1, P2, P3])?;
+
+    let result = relocate_docx_anchor(&anchor, &after);
+    assert_eq!(
+        result.status,
+        jz_office_core::annotations::RelocationStatus::Located
+    );
+    let relocated = result.anchor.ok_or("relocated anchor missing")?;
+    assert_eq!(relocated.quoted_text, QUOTE);
+    assert_eq!(relocated.locator, anchor.locator);
+    assert_eq!(relocated.start_char, anchor.start_char);
+    assert_eq!(relocated.end_char, anchor.end_char);
+    Ok(())
+}
+
+#[test]
+fn relocation_follows_inserted_paragraph() -> TestResult {
+    let before = parse_doc(&[P1, P2, P3])?;
+    let anchor = capture_quote_anchor(&before)?;
+
+    // 在引用段落之前插入一整段：段落序号整体后移，重定位应跟到新位置。
+    let after = parse_doc(&[P1, "新增段落，插在目标段落之前。", P2, P3])?;
+    let result = relocate_docx_anchor(&anchor, &after);
+    assert_eq!(
+        result.status,
+        jz_office_core::annotations::RelocationStatus::Located
+    );
+    let relocated = result.anchor.ok_or("relocated anchor missing")?;
+    assert_eq!(relocated.quoted_text, QUOTE);
+    assert_eq!(
+        relocated.locator.block_index,
+        anchor.locator.block_index.map(|idx| idx + 1)
+    );
+    assert_eq!(relocated.start_char, anchor.start_char);
+    Ok(())
+}
+
+#[test]
+fn relocation_orphans_when_quote_removed() -> TestResult {
+    let before = parse_doc(&[P1, P2, P3])?;
+    let anchor = capture_quote_anchor(&before)?;
+
+    // 引用原文整段被改写：原文消失，应判孤立而不是错位到别处。
+    let after = parse_doc(&[P1, "目标段落：整体经营情况已经完全改写。", P3])?;
+    let result = relocate_docx_anchor(&anchor, &after);
+    assert_eq!(
+        result.status,
+        jz_office_core::annotations::RelocationStatus::Orphaned
+    );
+    assert!(result.anchor.is_none());
+    Ok(())
+}
+
+#[test]
+fn capture_rejects_out_of_bounds_range() -> TestResult {
+    let document = parse_doc(&[P1, P2, P3])?;
+    let hits = document.search(QUOTE);
+    let locator = StructuredLocator::from(&hits[0]);
+    let err = DocxAnchor::capture(&document, &locator, 0, 10_000);
+    assert!(matches!(err, Err(Error::InvalidAnnotation(_))));
+    Ok(())
+}
