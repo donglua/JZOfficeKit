@@ -18,9 +18,10 @@ mod xml;
 mod zip_directory;
 
 pub use annotations::{
-    relocate_docx_anchor, Anchor, AnchorRegion, Annotation, AnnotationKind, AnnotationSidecar,
-    AnnotationStatus, DocxAnchor, LocatorExtension, Relocation, RelocationStatus, Reply,
-    StructuredLocator, SIDECAR_SCHEMA_VERSION,
+    relocate_docx_anchor, relocate_pptx_anchor, relocate_xlsx_anchor, Anchor, AnchorRegion,
+    AnchorRelocation, Annotation, AnnotationFilter, AnnotationKind, AnnotationSidecar,
+    AnnotationStatus, DocxAnchor, LocatorExtension, PdfAnchor, PptxAnchor, Relocation,
+    RelocationStatus, Reply, StructuredLocator, XlsxAnchor, SIDECAR_SCHEMA_VERSION,
 };
 pub use limits::{LimitError, LimitKind, ParseLimits};
 pub use package::Package;

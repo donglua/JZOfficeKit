@@ -9,6 +9,14 @@
 //! 段落序号 + UTF-16 码元区间），并额外保存引用原文片段、片段指纹与前后文：
 //! 文档被编辑后先按原定位校验，再按引用原文全局重定位（[`relocate_docx_anchor`]），
 //! 找不到或多义时返回 [`RelocationStatus::Orphaned`]，不猜测错位。
+//!
+//! 0.23 批次 2 起，锚点补齐其余格式：XLSX 单元格锚点（[`XlsxAnchor`]）、
+//! PPTX 形状内文本锚点（[`PptxAnchor`]）与 PDF 几何锚点（[`PdfAnchor`]，
+//! 仅 sidecar 记录、core 不解析 PDF 也不重定位）；重定位语义三者与 DOCX
+//! 一致。同时补齐批注管理 API（[`AnnotationSidecar::list`] /
+//! [`AnnotationSidecar::insert`] / [`AnnotationSidecar::reply_to`] /
+//! [`AnnotationSidecar::resolve`] / [`AnnotationSidecar::soft_delete`] 等），
+//! 供查看器接入层使用。
 
 use crate::model::{Document, Kind, SearchMatch, TextRegion};
 use crate::search::SearchIndex;
@@ -139,12 +147,16 @@ impl LocatorExtension {
     }
 }
 
-/// 文档锚点。按文档格式分变体；本批只实现 DOCX，其余格式在后续批次补变体，
-/// 旧 sidecar 反序列化不受影响。
+/// 文档锚点。按文档格式分变体：DOCX / XLSX / PPTX 为带引用原文的文本
+/// 锚点，PDF 为仅 sidecar 记录的几何锚点。新增变体不改动既有变体的
+/// 序列化形状，旧 sidecar 反序列化不受影响。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "format", rename_all = "snake_case")]
 pub enum Anchor {
     Docx(DocxAnchor),
+    Xlsx(XlsxAnchor),
+    Pptx(PptxAnchor),
+    Pdf(PdfAnchor),
 }
 
 /// DOCX 批注锚点：语义定位 + 引用原文双保险。
@@ -180,7 +192,7 @@ impl DocxAnchor {
         start_char: u32,
         end_char: u32,
     ) -> Result<Self> {
-        let text = paragraph_text(document, locator).ok_or_else(|| {
+        let text = entry_text(document, locator).ok_or_else(|| {
             Error::InvalidAnnotation(format!("anchor paragraph not found: {locator:?}"))
         })?;
         Self::from_paragraph_text(locator.clone(), &text, start_char, end_char)
@@ -388,11 +400,14 @@ pub enum RelocationStatus {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Relocation {
+pub struct AnchorRelocation<T> {
     pub status: RelocationStatus,
     /// 定位成功时的新锚点；孤立时为 `None`。
-    pub anchor: Option<DocxAnchor>,
+    pub anchor: Option<T>,
 }
+
+/// DOCX 锚点重定位结果。
+pub type Relocation = AnchorRelocation<DocxAnchor>;
 
 /// 在（可能已被编辑的）文档上重定位 DOCX 锚点。
 ///
@@ -432,41 +447,30 @@ pub fn relocate_docx_anchor(anchor: &DocxAnchor, document: &Document) -> Relocat
             ));
         }
     }
-    let located = |found: DocxAnchor| Relocation {
-        status: RelocationStatus::Located,
-        anchor: Some(found),
-    };
-    if candidates.is_empty() {
-        return orphaned;
+    // 消歧顺序与其它格式锚点共用同一实现（见 `disambiguate`）：
+    // 唯一候选直接定位，多候选先看原位置、再用前后文，仍多义判孤立。
+    match disambiguate(
+        candidates,
+        |candidate| {
+            candidate.locator == anchor.locator
+                && candidate.start_char == anchor.start_char
+                && candidate.end_char == anchor.end_char
+        },
+        |candidate| (candidate.prefix.as_str(), candidate.suffix.as_str()),
+        &anchor.prefix,
+        &anchor.suffix,
+    ) {
+        Some(found) => Relocation {
+            status: RelocationStatus::Located,
+            anchor: Some(found),
+        },
+        None => orphaned,
     }
-    if candidates.len() == 1 {
-        if let Some(found) = candidates.pop() {
-            return located(found);
-        }
-    }
-    // 多候选：先看原位置是否仍然成立（文本未动只是别处新增了相同片段）。
-    if let Some(found) = candidates.iter().find(|candidate| {
-        candidate.locator == anchor.locator
-            && candidate.start_char == anchor.start_char
-            && candidate.end_char == anchor.end_char
-    }) {
-        return located(found.clone());
-    }
-    // 再用捕获时的前后文消歧。
-    let context_matches: Vec<&DocxAnchor> = candidates
-        .iter()
-        .filter(|candidate| candidate.prefix == anchor.prefix && candidate.suffix == anchor.suffix)
-        .collect();
-    if context_matches.len() == 1 {
-        if let Some(found) = context_matches.into_iter().next() {
-            return located(found.clone());
-        }
-    }
-    orphaned
 }
 
-/// 按定位取出 DOCX 段落的渲染文本（与检索索引同一遍历口径）。
-fn paragraph_text(document: &Document, locator: &StructuredLocator) -> Option<String> {
+/// 按定位取出检索条目的渲染文本（DOCX 段落 / XLSX 单元格 / PPTX 形状内
+/// 段落，与检索索引同一遍历口径，三种文本锚点共用）。
+fn entry_text(document: &Document, locator: &StructuredLocator) -> Option<String> {
     let index = SearchIndex::from_document(document);
     let region: Option<TextRegion> = locator.region.map(TextRegion::from);
     index
@@ -491,27 +495,15 @@ fn build_anchor(
     start_byte: usize,
     end_byte: usize,
 ) -> DocxAnchor {
-    let quoted_text = paragraph_text[start_byte..end_byte].to_string();
-    let prefix: String = paragraph_text[..start_byte]
-        .chars()
-        .rev()
-        .take(CONTEXT_CHARS)
-        .collect::<Vec<char>>()
-        .into_iter()
-        .rev()
-        .collect();
-    let suffix: String = paragraph_text[end_byte..]
-        .chars()
-        .take(CONTEXT_CHARS)
-        .collect();
+    let core = core_from_bytes(paragraph_text, start_byte, end_byte);
     DocxAnchor {
         locator,
-        start_char: utf16_len(&paragraph_text[..start_byte]),
-        end_char: utf16_len(&paragraph_text[..end_byte]),
-        quote_hash: quote_fingerprint(&quoted_text),
-        quoted_text,
-        prefix,
-        suffix,
+        start_char: core.start_char,
+        end_char: core.end_char,
+        quote_hash: core.quote_hash,
+        quoted_text: core.quoted_text,
+        prefix: core.prefix,
+        suffix: core.suffix,
         ext: LocatorExtension::default(),
     }
 }
@@ -563,4 +555,583 @@ fn find_occurrences(haystack: &str, needle: &str) -> Vec<usize> {
         return Vec::new();
     }
     haystack.match_indices(needle).map(|(idx, _)| idx).collect()
+}
+
+// ---------------------------------------------------------------------------
+// 0.23 批次 2：xlsx / pptx / pdf 锚点与批注管理 API
+// ---------------------------------------------------------------------------
+
+/// 引用原文在宿主文本中的锚点内核：三种文本锚点（docx / xlsx / pptx）
+/// 共用同一套引用、指纹与前后文口径，保证重定位语义逐字一致。
+struct TextAnchorCore {
+    start_char: u32,
+    end_char: u32,
+    quoted_text: String,
+    quote_hash: String,
+    prefix: String,
+    suffix: String,
+}
+
+/// 按 UTF-16 码元区间从宿主文本摘录锚点内核；区间为空、反转或越界时报错。
+fn text_anchor_core(text: &str, start_char: u32, end_char: u32) -> Result<TextAnchorCore> {
+    if end_char <= start_char {
+        return Err(Error::InvalidAnnotation(format!(
+            "anchor range is empty or reversed: {start_char}..{end_char}"
+        )));
+    }
+    let (start_byte, end_byte) =
+        utf16_range_to_byte_range(text, start_char, end_char).ok_or_else(|| {
+            Error::InvalidAnnotation(format!(
+                "anchor range {start_char}..{end_char} is out of text bounds"
+            ))
+        })?;
+    Ok(core_from_bytes(text, start_byte, end_byte))
+}
+
+/// 按字节区间组装锚点内核（摘录引用、指纹与前后文）。
+fn core_from_bytes(text: &str, start_byte: usize, end_byte: usize) -> TextAnchorCore {
+    let quoted_text = text[start_byte..end_byte].to_string();
+    let prefix: String = text[..start_byte]
+        .chars()
+        .rev()
+        .take(CONTEXT_CHARS)
+        .collect::<Vec<char>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let suffix: String = text[end_byte..].chars().take(CONTEXT_CHARS).collect();
+    TextAnchorCore {
+        start_char: utf16_len(&text[..start_byte]),
+        end_char: utf16_len(&text[..end_byte]),
+        quote_hash: quote_fingerprint(&quoted_text),
+        quoted_text,
+        prefix,
+        suffix,
+    }
+}
+
+/// 多候选消歧（三种文本锚点共用，顺序与 ADR-0002 一致）：
+/// 唯一候选直接定位；多候选先看原位置是否仍成立，再用前后文消歧；
+/// 仍多义或无候选时返回 `None`（判孤立，不猜测位置）。
+fn disambiguate<T: Clone>(
+    candidates: Vec<T>,
+    is_original: impl Fn(&T) -> bool,
+    context: impl Fn(&T) -> (&str, &str),
+    prefix: &str,
+    suffix: &str,
+) -> Option<T> {
+    if candidates.is_empty() {
+        return None;
+    }
+    if candidates.len() == 1 {
+        return candidates.into_iter().next();
+    }
+    if let Some(found) = candidates.iter().find(|candidate| is_original(candidate)) {
+        return Some(found.clone());
+    }
+    let mut matches = candidates.iter().filter(|candidate| {
+        let (candidate_prefix, candidate_suffix) = context(candidate);
+        candidate_prefix == prefix && candidate_suffix == suffix
+    });
+    let first = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    Some(first.clone())
+}
+
+/// 把消歧结果收敛为重定位结果。
+fn finish_relocation<T: Clone>(
+    candidates: Vec<T>,
+    is_original: impl Fn(&T) -> bool,
+    context: impl Fn(&T) -> (&str, &str),
+    prefix: &str,
+    suffix: &str,
+) -> AnchorRelocation<T> {
+    match disambiguate(candidates, is_original, context, prefix, suffix) {
+        Some(found) => AnchorRelocation {
+            status: RelocationStatus::Located,
+            anchor: Some(found),
+        },
+        None => AnchorRelocation {
+            status: RelocationStatus::Orphaned,
+            anchor: None,
+        },
+    }
+}
+
+/// 0-based 行列号换算为 A1 形式单元格引用（如 row 1 / column 1 → `B2`），
+/// 仅作展示与人工核对，不参与定位计算。
+fn cell_reference(row: u32, column: u32) -> String {
+    let mut letters = String::new();
+    let mut rest = column + 1;
+    while rest > 0 {
+        rest -= 1;
+        let ch = char::from(b'A' + u8::try_from(rest % 26).unwrap_or(0));
+        letters.insert(0, ch);
+        rest /= 26;
+    }
+    format!("{letters}{}", row + 1)
+}
+
+/// XLSX 批注锚点：工作表 + 单元格定位 + 引用原文双保险。
+///
+/// 定位复用全文检索的单元格条目口径（工作表序号 + 行列），不另建坐标系；
+/// 工作表名同时写入锚点本体与 [`LocatorExtension::sheet_name`]，
+/// 重定位按工作表名找表，改名或删表后找不到表即判孤立。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct XlsxAnchor {
+    /// 单元格定位（与 SearchMatch 同口径：page_index 为工作表序号，
+    /// row / column 为单元格行列）。
+    pub locator: StructuredLocator,
+    /// 工作表名，捕获时从文档模型读取。
+    pub sheet_name: String,
+    /// 单元格行号（0-based）。
+    pub row: u32,
+    /// 单元格列号（0-based）。
+    pub column: u32,
+    /// A1 形式单元格引用（如 `B2`），由 row / column 换算，仅作展示。
+    pub cell_ref: String,
+    /// 引用区间在单元格文本中的起始 UTF-16 码元偏移（包含）。
+    pub start_char: u32,
+    /// 引用区间结束 UTF-16 码元偏移（不包含）。
+    pub end_char: u32,
+    /// 引用原文片段，重定位时按此文本在原工作表内精确搜索。
+    pub quoted_text: String,
+    /// 引用原文的 FNV-1a 64 位指纹（十六进制）。
+    pub quote_hash: String,
+    /// 引用前文上下文（单元格文本内，至多 [`CONTEXT_CHARS`] 个字符）。
+    #[serde(default)]
+    pub prefix: String,
+    /// 引用后文上下文，语义同上。
+    #[serde(default)]
+    pub suffix: String,
+    /// 结构化定位预留扩展；本变体填充 `sheet_name`。
+    #[serde(default, skip_serializing_if = "LocatorExtension::is_empty")]
+    pub ext: LocatorExtension,
+}
+
+impl XlsxAnchor {
+    /// 在已解析的 XLSX 文档上捕获锚点：按定位取出单元格文本，校验字符
+    /// 区间后摘录引用原文、指纹与前后文。定位不到单元格或区间越界时报错。
+    pub fn capture(
+        document: &Document,
+        locator: &StructuredLocator,
+        start_char: u32,
+        end_char: u32,
+    ) -> Result<Self> {
+        if !matches!(document.kind, Kind::XLSX) {
+            return Err(Error::InvalidAnnotation(
+                "xlsx anchor requires an XLSX document".to_string(),
+            ));
+        }
+        let (row, column) = match (locator.row, locator.column) {
+            (Some(row), Some(column)) => (row, column),
+            _ => {
+                return Err(Error::InvalidAnnotation(
+                    "xlsx anchor locator requires row and column".to_string(),
+                ))
+            }
+        };
+        let sheet_index = usize::try_from(locator.page_index).unwrap_or(usize::MAX);
+        let sheet_name = document
+            .sheets
+            .get(sheet_index)
+            .map(|sheet| sheet.name.clone())
+            .ok_or_else(|| {
+                Error::InvalidAnnotation(format!(
+                    "sheet index out of range: {}",
+                    locator.page_index
+                ))
+            })?;
+        let text = entry_text(document, locator).ok_or_else(|| {
+            Error::InvalidAnnotation(format!("anchor cell not found: {locator:?}"))
+        })?;
+        let core = text_anchor_core(&text, start_char, end_char)?;
+        Ok(Self {
+            locator: locator.clone(),
+            sheet_name: sheet_name.clone(),
+            row,
+            column,
+            cell_ref: cell_reference(row, column),
+            start_char: core.start_char,
+            end_char: core.end_char,
+            quoted_text: core.quoted_text,
+            quote_hash: core.quote_hash,
+            prefix: core.prefix,
+            suffix: core.suffix,
+            ext: LocatorExtension {
+                sheet_name: Some(sheet_name),
+                ..LocatorExtension::default()
+            },
+        })
+    }
+}
+
+/// 在（可能已被编辑的）XLSX 文档上重定位锚点，语义与 DOCX 一致：
+/// 先校验原单元格原位置，再在原工作表内按引用原文精确搜索候选，
+/// 多候选用前后文消歧；工作表改名/删除、原文消失或仍多义时判孤立。
+pub fn relocate_xlsx_anchor(
+    anchor: &XlsxAnchor,
+    document: &Document,
+) -> AnchorRelocation<XlsxAnchor> {
+    let orphaned = AnchorRelocation {
+        status: RelocationStatus::Orphaned,
+        anchor: None,
+    };
+    if !matches!(document.kind, Kind::XLSX) || anchor.quoted_text.is_empty() {
+        return orphaned;
+    }
+    let Some(sheet_index) = document
+        .sheets
+        .iter()
+        .position(|sheet| sheet.name == anchor.sheet_name)
+    else {
+        return orphaned;
+    };
+    let sheet_index = u32::try_from(sheet_index).unwrap_or(u32::MAX);
+    let index = SearchIndex::from_document(document);
+    let mut candidates: Vec<XlsxAnchor> = Vec::new();
+    for entry in index.entries() {
+        if entry.page_index != sheet_index {
+            continue;
+        }
+        let (Some(row), Some(column)) = (entry.row, entry.column) else {
+            continue;
+        };
+        let locator = StructuredLocator {
+            page_index: entry.page_index,
+            element_index: entry.element_index,
+            region: None,
+            block_index: None,
+            paragraph_index: entry.paragraph_index,
+            row: entry.row,
+            column: entry.column,
+        };
+        for start_byte in find_occurrences(&entry.text, &anchor.quoted_text) {
+            let end_byte = start_byte + anchor.quoted_text.len();
+            let core = core_from_bytes(&entry.text, start_byte, end_byte);
+            candidates.push(XlsxAnchor {
+                locator: locator.clone(),
+                sheet_name: anchor.sheet_name.clone(),
+                row,
+                column,
+                cell_ref: cell_reference(row, column),
+                start_char: core.start_char,
+                end_char: core.end_char,
+                quoted_text: core.quoted_text,
+                quote_hash: core.quote_hash,
+                prefix: core.prefix,
+                suffix: core.suffix,
+                ext: LocatorExtension {
+                    sheet_name: Some(anchor.sheet_name.clone()),
+                    ..LocatorExtension::default()
+                },
+            });
+        }
+    }
+    finish_relocation(
+        candidates,
+        |candidate| {
+            candidate.locator == anchor.locator
+                && candidate.start_char == anchor.start_char
+                && candidate.end_char == anchor.end_char
+        },
+        |candidate| (candidate.prefix.as_str(), candidate.suffix.as_str()),
+        &anchor.prefix,
+        &anchor.suffix,
+    )
+}
+
+/// PPTX 批注锚点：幻灯片 + 形状内段落定位 + 引用原文双保险。
+///
+/// 定位复用全文检索条目口径（page_index 为幻灯片序号，element_index 为
+/// 形状序号，paragraph_index 为形状内段落序号），不另建坐标系；
+/// 幻灯片序号同时写入 [`LocatorExtension::page_index`]。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PptxAnchor {
+    /// 形状内段落定位（与 SearchMatch 同口径）。
+    pub locator: StructuredLocator,
+    /// 幻灯片序号（0-based），与 `locator.page_index` 同值，冗余保存便于
+    /// 查看器层直接按页筛选。
+    pub slide_index: u32,
+    /// 形状在幻灯片内的序号（0-based），与 `locator.element_index` 同值。
+    pub element_index: u32,
+    /// 段落在形状内的序号（0-based），与 `locator.paragraph_index` 同值。
+    pub paragraph_index: u32,
+    /// 引用区间在段落文本中的起始 UTF-16 码元偏移（包含）。
+    pub start_char: u32,
+    /// 引用区间结束 UTF-16 码元偏移（不包含）。
+    pub end_char: u32,
+    /// 引用原文片段，重定位时按此文本全局精确搜索。
+    pub quoted_text: String,
+    /// 引用原文的 FNV-1a 64 位指纹（十六进制）。
+    pub quote_hash: String,
+    /// 引用前文上下文（至多 [`CONTEXT_CHARS`] 个字符）。
+    #[serde(default)]
+    pub prefix: String,
+    /// 引用后文上下文，语义同上。
+    #[serde(default)]
+    pub suffix: String,
+    /// 结构化定位预留扩展；本变体填充 `page_index`。
+    #[serde(default, skip_serializing_if = "LocatorExtension::is_empty")]
+    pub ext: LocatorExtension,
+}
+
+impl PptxAnchor {
+    /// 在已解析的 PPTX 文档上捕获锚点：按定位取出形状内段落文本，校验
+    /// 字符区间后摘录引用原文、指纹与前后文。定位不到段落或区间越界时报错。
+    pub fn capture(
+        document: &Document,
+        locator: &StructuredLocator,
+        start_char: u32,
+        end_char: u32,
+    ) -> Result<Self> {
+        if !matches!(document.kind, Kind::PPTX) {
+            return Err(Error::InvalidAnnotation(
+                "pptx anchor requires a PPTX document".to_string(),
+            ));
+        }
+        let text = entry_text(document, locator).ok_or_else(|| {
+            Error::InvalidAnnotation(format!("anchor paragraph not found: {locator:?}"))
+        })?;
+        let core = text_anchor_core(&text, start_char, end_char)?;
+        Ok(Self {
+            locator: locator.clone(),
+            slide_index: locator.page_index,
+            element_index: locator.element_index,
+            paragraph_index: locator.paragraph_index,
+            start_char: core.start_char,
+            end_char: core.end_char,
+            quoted_text: core.quoted_text,
+            quote_hash: core.quote_hash,
+            prefix: core.prefix,
+            suffix: core.suffix,
+            ext: LocatorExtension {
+                page_index: Some(locator.page_index),
+                ..LocatorExtension::default()
+            },
+        })
+    }
+}
+
+/// 在（可能已被编辑的）PPTX 文档上重定位锚点，语义与 DOCX 一致：
+/// 先校验原位置，再按引用原文全局精确搜索候选，多候选用前后文消歧；
+/// 原文消失或仍多义时判孤立。
+pub fn relocate_pptx_anchor(
+    anchor: &PptxAnchor,
+    document: &Document,
+) -> AnchorRelocation<PptxAnchor> {
+    let orphaned = AnchorRelocation {
+        status: RelocationStatus::Orphaned,
+        anchor: None,
+    };
+    if !matches!(document.kind, Kind::PPTX) || anchor.quoted_text.is_empty() {
+        return orphaned;
+    }
+    let index = SearchIndex::from_document(document);
+    let mut candidates: Vec<PptxAnchor> = Vec::new();
+    for entry in index.entries() {
+        let locator = StructuredLocator {
+            page_index: entry.page_index,
+            element_index: entry.element_index,
+            region: None,
+            block_index: None,
+            paragraph_index: entry.paragraph_index,
+            row: entry.row,
+            column: entry.column,
+        };
+        for start_byte in find_occurrences(&entry.text, &anchor.quoted_text) {
+            let end_byte = start_byte + anchor.quoted_text.len();
+            let core = core_from_bytes(&entry.text, start_byte, end_byte);
+            candidates.push(PptxAnchor {
+                locator: locator.clone(),
+                slide_index: entry.page_index,
+                element_index: entry.element_index,
+                paragraph_index: entry.paragraph_index,
+                start_char: core.start_char,
+                end_char: core.end_char,
+                quoted_text: core.quoted_text,
+                quote_hash: core.quote_hash,
+                prefix: core.prefix,
+                suffix: core.suffix,
+                ext: LocatorExtension {
+                    page_index: Some(entry.page_index),
+                    ..LocatorExtension::default()
+                },
+            });
+        }
+    }
+    finish_relocation(
+        candidates,
+        |candidate| {
+            candidate.locator == anchor.locator
+                && candidate.start_char == anchor.start_char
+                && candidate.end_char == anchor.end_char
+        },
+        |candidate| (candidate.prefix.as_str(), candidate.suffix.as_str()),
+        &anchor.prefix,
+        &anchor.suffix,
+    )
+}
+
+/// PDF 几何锚点（仅 sidecar 侧）：core 不解析 PDF，本变体只记录页序号与
+/// 几何矩形，供查看器层（如平台 PDF 渲染侧）以同一 sidecar 格式保存
+/// PDF 批注。core 只负责序列化 / 反序列化与字段校验，不做重定位——
+/// 没有文本层就无从按引用原文搜索，查看器层不得假设 core 能重定位它。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PdfAnchor {
+    /// PDF 页序号（0-based）。
+    pub page_index: u32,
+    /// 几何矩形 `[x, y, width, height]`（point，页面坐标；
+    /// 原点与轴向由查看器层定义，core 只校验数值合法性）。
+    pub rect: [f32; 4],
+    /// 结构化定位预留扩展；本变体填充 `page_index` 与 `rect`，与本体同值。
+    #[serde(default, skip_serializing_if = "LocatorExtension::is_empty")]
+    pub ext: LocatorExtension,
+}
+
+impl PdfAnchor {
+    /// 构建并校验几何锚点：矩形四值必须有限，宽高必须为正。
+    pub fn new(page_index: u32, rect: [f32; 4]) -> Result<Self> {
+        let anchor = Self {
+            page_index,
+            rect,
+            ext: LocatorExtension {
+                page_index: Some(page_index),
+                rect: Some(rect),
+                ..LocatorExtension::default()
+            },
+        };
+        anchor.validate()?;
+        Ok(anchor)
+    }
+
+    /// 校验锚点字段：矩形数值有限、宽高为正，且预留扩展（若存在）
+    /// 与本体页序号 / 矩形一致，不允许两处口径漂移。
+    pub fn validate(&self) -> Result<()> {
+        let [x, y, width, height] = self.rect;
+        if ![x, y, width, height].iter().all(|value| value.is_finite()) {
+            return Err(Error::InvalidAnnotation(format!(
+                "pdf anchor rect must be finite: {:?}",
+                self.rect
+            )));
+        }
+        if width <= 0.0 || height <= 0.0 {
+            return Err(Error::InvalidAnnotation(format!(
+                "pdf anchor rect width/height must be positive: {:?}",
+                self.rect
+            )));
+        }
+        if let Some(page_index) = self.ext.page_index {
+            if page_index != self.page_index {
+                return Err(Error::InvalidAnnotation(
+                    "pdf anchor ext.page_index disagrees with page_index".to_string(),
+                ));
+            }
+        }
+        if let Some(rect) = self.ext.rect {
+            if rect != self.rect {
+                return Err(Error::InvalidAnnotation(
+                    "pdf anchor ext.rect disagrees with rect".to_string(),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 批注列表筛选口径，供查看器层列表页直接使用。
+///
+/// 默认（[`AnnotationFilter::default`]）：不限状态与类型，**不含**软删批注。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AnnotationFilter {
+    /// 限定状态；`None` 表示不限。
+    pub status: Option<AnnotationStatus>,
+    /// 限定类型；`None` 表示不限。
+    pub kind: Option<AnnotationKind>,
+    /// 为 `true` 时软删批注也进入结果；默认 `false`。
+    pub include_deleted: bool,
+}
+
+impl AnnotationSidecar {
+    /// 按筛选口径列出批注（保持 sidecar 内的存储顺序）。
+    pub fn list(&self, filter: &AnnotationFilter) -> Vec<&Annotation> {
+        self.annotations
+            .iter()
+            .filter(|item| filter.include_deleted || !item.deleted)
+            .filter(|item| filter.status.is_none_or(|status| item.status == status))
+            .filter(|item| filter.kind.is_none_or(|kind| item.kind == kind))
+            .collect()
+    }
+
+    /// 新增批注：id 必须唯一，且 PDF 几何锚点须先通过校验。
+    /// 与 [`AnnotationSidecar::add`] 的区别是本入口做完整性校验，
+    /// 查看器接入层应优先用它。
+    pub fn insert(&mut self, annotation: Annotation) -> Result<()> {
+        if self.annotations.iter().any(|item| item.id == annotation.id) {
+            return Err(Error::InvalidAnnotation(format!(
+                "duplicate annotation id: {}",
+                annotation.id
+            )));
+        }
+        if let Some(Anchor::Pdf(pdf)) = &annotation.anchor {
+            pdf.validate()?;
+        }
+        self.annotations.push(annotation);
+        Ok(())
+    }
+
+    /// 给指定批注追加一条回复，并把批注的 `modified_at` 同步为回复的
+    /// `modified_at`。批注不存在或已软删时报错。
+    pub fn reply_to(&mut self, id: &str, reply: Reply) -> Result<()> {
+        let item = self
+            .get_mut(id)
+            .ok_or_else(|| Error::InvalidAnnotation(format!("annotation not found: {id}")))?;
+        if item.deleted {
+            return Err(Error::InvalidAnnotation(format!(
+                "annotation is deleted: {id}"
+            )));
+        }
+        item.modified_at = reply.modified_at.clone();
+        item.replies.push(reply);
+        Ok(())
+    }
+
+    /// 把批注置为已解决，`modified_at` 由调用方提供。
+    pub fn resolve(&mut self, id: &str, modified_at: &str) -> Result<()> {
+        self.set_status(id, AnnotationStatus::Resolved, modified_at)
+    }
+
+    /// 把批注重新置为打开，`modified_at` 由调用方提供。
+    pub fn reopen(&mut self, id: &str, modified_at: &str) -> Result<()> {
+        self.set_status(id, AnnotationStatus::Open, modified_at)
+    }
+
+    fn set_status(&mut self, id: &str, status: AnnotationStatus, modified_at: &str) -> Result<()> {
+        let item = self
+            .get_mut(id)
+            .ok_or_else(|| Error::InvalidAnnotation(format!("annotation not found: {id}")))?;
+        if item.deleted {
+            return Err(Error::InvalidAnnotation(format!(
+                "annotation is deleted: {id}"
+            )));
+        }
+        item.status = status;
+        item.modified_at = modified_at.to_string();
+        Ok(())
+    }
+
+    /// 软删批注：只置标记并更新 `modified_at`，数据保留占位。
+    /// 已软删的批注重复调用为无操作（不报错、不改时间）；批注不存在时报错。
+    pub fn soft_delete(&mut self, id: &str, modified_at: &str) -> Result<()> {
+        let item = self
+            .get_mut(id)
+            .ok_or_else(|| Error::InvalidAnnotation(format!("annotation not found: {id}")))?;
+        if !item.deleted {
+            item.deleted = true;
+            item.modified_at = modified_at.to_string();
+        }
+        Ok(())
+    }
 }
