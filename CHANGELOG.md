@@ -1,5 +1,12 @@
 # 更新日志
 
+## 未发布
+
+### 批注（0.23 批次 1）
+
+- **批注 sidecar（`core`）**：新增 `annotations` 模块——批注独立保存在原文档之外的 JSON sidecar 中，原文件保持只读。格式带 `schema_version`（当前 1）与逐级迁移链：旧版自动迁移，未知高版本明确报错（`Error::UnsupportedSidecarVersion`），不静默吞数据；写回走临时文件加重命名替换。批注模型含作者、时间、类型（高亮 / 文字批注）、正文、一层回复链、状态（open / resolved）与软删标记。格式决策见 ADR-0002。
+- **DOCX 锚点与重定位（`core`）**：锚点复用 0.22 语义位置契约（区域 + 块序号 + 段落序号 + UTF-16 字符区间），并保存引用原文片段、片段指纹与前后文；文档被编辑后按引用原文重定位（`relocate_docx_anchor`），改一个字或插入段落仍能跟到正确位置，原文消失或位置多义时判为孤立（orphaned）而不猜测错位。锚点同时携带结构化定位预留扩展（部件路径 / 工作表名 / 几何页与矩形，本批恒为空），供后续 xlsx / pptx / pdf 锚点批次填充。
+
 ## 0.22.0
 
 发布页面：[v0.22.0 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.22.0)。
