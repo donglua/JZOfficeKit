@@ -1,3 +1,4 @@
+pub mod annotations;
 mod chart;
 mod csv;
 mod docx;
@@ -16,6 +17,11 @@ mod xlsx;
 mod xml;
 mod zip_directory;
 
+pub use annotations::{
+    relocate_docx_anchor, Anchor, AnchorRegion, Annotation, AnnotationKind, AnnotationSidecar,
+    AnnotationStatus, DocxAnchor, LocatorExtension, Relocation, RelocationStatus, Reply,
+    StructuredLocator, SIDECAR_SCHEMA_VERSION,
+};
 pub use limits::{LimitError, LimitKind, ParseLimits};
 pub use package::Package;
 pub use search::{
@@ -71,6 +77,12 @@ pub enum Error {
     MissingPart(String),
     #[error("Document serialization failed: {0}")]
     Json(#[from] serde_json::Error),
+    #[error(
+        "Annotation sidecar schema version {found} is newer than the supported version {supported}"
+    )]
+    UnsupportedSidecarVersion { found: u32, supported: u32 },
+    #[error("Invalid annotation data: {0}")]
+    InvalidAnnotation(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

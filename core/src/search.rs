@@ -32,15 +32,15 @@ pub struct SearchOptions {
 }
 
 #[derive(Debug, Clone)]
-struct SearchEntry {
-    page_index: u32,
-    element_index: u32,
-    region: Option<TextRegion>,
-    block_index: Option<u32>,
-    paragraph_index: u32,
-    row: Option<u32>,
-    column: Option<u32>,
-    text: String,
+pub(crate) struct SearchEntry {
+    pub(crate) page_index: u32,
+    pub(crate) element_index: u32,
+    pub(crate) region: Option<TextRegion>,
+    pub(crate) block_index: Option<u32>,
+    pub(crate) paragraph_index: u32,
+    pub(crate) row: Option<u32>,
+    pub(crate) column: Option<u32>,
+    pub(crate) text: String,
 }
 
 /// 预提取的轻量级文档纯文本检索索引
@@ -286,6 +286,11 @@ impl SearchIndex {
             entries,
             text_bytes,
         }
+    }
+
+    /// 供批注锚点模块复用同一份条目遍历，保证锚点定位与检索命中共用一套坐标口径
+    pub(crate) fn entries(&self) -> &[SearchEntry] {
+        &self.entries
     }
 
     /// 在索引中检索 `query`（忽略大小写），返回最多 `MAX_SEARCH_MATCHES` 条命中结果
