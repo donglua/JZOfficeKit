@@ -2,9 +2,9 @@
 pub mod support;
 
 use jz_office_core::annotations::{
-    relocate_pptx_anchor, relocate_xlsx_anchor, Anchor, Annotation, AnnotationFilter,
-    AnnotationKind, AnnotationSidecar, AnnotationStatus, DocxAnchor, PdfAnchor, PptxAnchor,
-    RelocationStatus, Reply, StructuredLocator, XlsxAnchor,
+    relocate_pptx_anchor, relocate_sidecar_annotations, relocate_xlsx_anchor, Anchor, Annotation,
+    AnnotationFilter, AnnotationKind, AnnotationSidecar, AnnotationStatus, DocxAnchor, PdfAnchor,
+    PptxAnchor, RelocationStatus, Reply, StructuredLocator, XlsxAnchor,
 };
 use jz_office_core::model::Document;
 use jz_office_core::{parse_reader, Error};
@@ -564,4 +564,118 @@ fn sample_reply() -> Reply {
         body: "回复".to_string(),
         deleted: false,
     }
+}
+
+// ---------------------------------------------------------------------------
+// sidecar 级批量重定位
+// ---------------------------------------------------------------------------
+
+fn pdf_annotation(id: &str) -> TestResult<Annotation> {
+    let mut item = sample_annotation(id);
+    item.anchor = Some(Anchor::Pdf(PdfAnchor::new(2, [10.0, 20.0, 100.0, 50.0])?));
+    Ok(item)
+}
+
+#[test]
+fn sidecar_relocate_mixed_variants_against_xlsx() -> TestResult {
+    let document = base_xlsx()?;
+    let xlsx_anchor = capture_xlsx(&document)?;
+
+    let mut sidecar = AnnotationSidecar::new(Some("book.xlsx".to_string()));
+    let mut xlsx_item = sample_annotation("ann-xlsx");
+    xlsx_item.anchor = Some(Anchor::Xlsx(xlsx_anchor.clone()));
+    sidecar.insert(xlsx_item)?;
+    sidecar.insert(pdf_annotation("ann-pdf")?)?;
+    sidecar.insert(sample_annotation("ann-plain"))?;
+
+    let results = relocate_sidecar_annotations(&sidecar, &document);
+    // 逐条同序对应：xlsx 已定位、pdf 跳过重定位原样返回、无锚点恒已定位。
+    let ids: Vec<&str> = results.iter().map(|item| item.id.as_str()).collect();
+    assert_eq!(ids, vec!["ann-xlsx", "ann-pdf", "ann-plain"]);
+    assert!(results
+        .iter()
+        .all(|item| item.status == RelocationStatus::Located));
+    match results[0].anchor.as_ref().ok_or("xlsx anchor missing")? {
+        Anchor::Xlsx(anchor) => assert_eq!(anchor, &xlsx_anchor),
+        other => panic!("expected xlsx anchor, got {other:?}"),
+    }
+    match results[1].anchor.as_ref().ok_or("pdf anchor missing")? {
+        Anchor::Pdf(anchor) => {
+            assert_eq!(anchor.page_index, 2);
+            assert_eq!(anchor.rect, [10.0, 20.0, 100.0, 50.0]);
+        }
+        other => panic!("expected pdf anchor, got {other:?}"),
+    }
+    assert!(results[2].anchor.is_none());
+    // 批量重定位不修改 sidecar 本身。
+    assert_eq!(sidecar.list(&AnnotationFilter::default()).len(), 3);
+    Ok(())
+}
+
+#[test]
+fn sidecar_relocate_orphans_removed_quote_but_not_pdf() -> TestResult {
+    let before = base_xlsx()?;
+    let mut sidecar = AnnotationSidecar::new(Some("book.xlsx".to_string()));
+    let mut xlsx_item = sample_annotation("ann-xlsx");
+    xlsx_item.anchor = Some(Anchor::Xlsx(capture_xlsx(&before)?));
+    sidecar.insert(xlsx_item)?;
+    sidecar.insert(pdf_annotation("ann-pdf")?)?;
+
+    let after = xlsx_document(&format!(
+        "<row r=\"1\">{}{}</row>",
+        cell("A1", "项目"),
+        cell("B1", "说明：整体情况已经完全改写。"),
+    ))?;
+    let results = relocate_sidecar_annotations(&sidecar, &after);
+    assert_eq!(results[0].status, RelocationStatus::Orphaned);
+    assert!(results[0].anchor.is_none());
+    // PDF 几何锚点无文本可校验，原文变化不影响它。
+    assert_eq!(results[1].status, RelocationStatus::Located);
+    assert!(results[1].anchor.is_some());
+    Ok(())
+}
+
+#[test]
+fn sidecar_relocate_follows_inserted_row() -> TestResult {
+    let before = base_xlsx()?;
+    let mut sidecar = AnnotationSidecar::new(Some("book.xlsx".to_string()));
+    let mut xlsx_item = sample_annotation("ann-xlsx");
+    xlsx_item.anchor = Some(Anchor::Xlsx(capture_xlsx(&before)?));
+    sidecar.insert(xlsx_item)?;
+
+    let after = xlsx_document(&format!(
+        "<row r=\"1\">{}</row><row r=\"2\">{}{}</row>",
+        cell("A1", "新增行"),
+        cell("A2", "项目"),
+        cell("B2", TARGET),
+    ))?;
+    let results = relocate_sidecar_annotations(&sidecar, &after);
+    assert_eq!(results[0].status, RelocationStatus::Located);
+    match results[0].anchor.as_ref().ok_or("anchor missing")? {
+        Anchor::Xlsx(anchor) => {
+            assert_eq!(anchor.row, 1);
+            assert_eq!(anchor.cell_ref, "B2");
+        }
+        other => panic!("expected xlsx anchor, got {other:?}"),
+    }
+    Ok(())
+}
+
+#[test]
+fn sidecar_relocate_pptx_located_on_same_document() -> TestResult {
+    let document = base_pptx()?;
+    let mut sidecar = AnnotationSidecar::new(Some("deck.pptx".to_string()));
+    let mut pptx_item = sample_annotation("ann-pptx");
+    pptx_item.anchor = Some(Anchor::Pptx(capture_pptx(&document)?));
+    sidecar.insert(pptx_item)?;
+    sidecar.insert(pdf_annotation("ann-pdf")?)?;
+
+    let results = relocate_sidecar_annotations(&sidecar, &document);
+    assert_eq!(results[0].status, RelocationStatus::Located);
+    match results[0].anchor.as_ref().ok_or("anchor missing")? {
+        Anchor::Pptx(anchor) => assert_eq!(anchor.quoted_text, QUOTE),
+        other => panic!("expected pptx anchor, got {other:?}"),
+    }
+    assert_eq!(results[1].status, RelocationStatus::Located);
+    Ok(())
 }

@@ -16,7 +16,8 @@
 //! 一致。同时补齐批注管理 API（[`AnnotationSidecar::list`] /
 //! [`AnnotationSidecar::insert`] / [`AnnotationSidecar::reply_to`] /
 //! [`AnnotationSidecar::resolve`] / [`AnnotationSidecar::soft_delete`] 等），
-//! 供查看器接入层使用。
+//! 并提供正文编辑（[`AnnotationSidecar::update_body`]）与 sidecar 级批量
+//! 重定位（[`relocate_sidecar_annotations`]），供查看器接入层使用。
 
 use crate::model::{Document, Kind, SearchMatch, TextRegion};
 use crate::search::SearchIndex;
@@ -476,7 +477,8 @@ fn migrate_0_to_1(mut value: serde_json::Value) -> Result<serde_json::Value> {
 }
 
 /// 重定位结果状态。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RelocationStatus {
     /// 已定位，`Relocation::anchor` 为更新后的锚点。
     Located,
@@ -493,6 +495,59 @@ pub struct AnchorRelocation<T> {
 
 /// DOCX 锚点重定位结果。
 pub type Relocation = AnchorRelocation<DocxAnchor>;
+
+/// sidecar 级批量重定位的逐条结果：与输入批注一一对应（同序、同 id）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SidecarRelocation {
+    /// 批注 id（与 [`Annotation::id`] 相同）。
+    pub id: String,
+    pub status: RelocationStatus,
+    /// 定位成功时的新锚点；孤立时为 `None`。PDF 几何锚点与无锚点批注
+    /// 不参与重定位，状态恒为 [`RelocationStatus::Located`]：前者原样
+    /// 返回原锚点，后者为 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Anchor>,
+}
+
+/// 对 sidecar 内全部批注做批量重定位：DOCX / XLSX / PPTX 文本锚点按
+/// 变体分发到逐锚点的 `relocate_*_anchor`；PDF 几何锚点没有文本层可
+/// 校验，跳过重定位、恒不判孤立；无锚点批注同样恒为已定位。
+/// 结果与 `sidecar.annotations` 同序、逐条对应，不修改 sidecar 本身，
+/// 调用方按结果决定是否把新锚点写回。
+pub fn relocate_sidecar_annotations(
+    sidecar: &AnnotationSidecar,
+    document: &Document,
+) -> Vec<SidecarRelocation> {
+    sidecar
+        .annotations
+        .iter()
+        .map(|item| {
+            let (status, anchor) = match &item.anchor {
+                None => (RelocationStatus::Located, None),
+                Some(Anchor::Pdf(pdf)) => {
+                    (RelocationStatus::Located, Some(Anchor::Pdf(pdf.clone())))
+                }
+                Some(Anchor::Docx(inner)) => {
+                    let result = relocate_docx_anchor(inner, document);
+                    (result.status, result.anchor.map(Anchor::Docx))
+                }
+                Some(Anchor::Xlsx(inner)) => {
+                    let result = relocate_xlsx_anchor(inner, document);
+                    (result.status, result.anchor.map(Anchor::Xlsx))
+                }
+                Some(Anchor::Pptx(inner)) => {
+                    let result = relocate_pptx_anchor(inner, document);
+                    (result.status, result.anchor.map(Anchor::Pptx))
+                }
+            };
+            SidecarRelocation {
+                id: item.id.clone(),
+                status,
+                anchor,
+            }
+        })
+        .collect()
+}
 
 /// 在（可能已被编辑的）文档上重定位 DOCX 锚点。
 ///
@@ -1422,6 +1477,23 @@ impl AnnotationSidecar {
         }
         item.modified_at = reply.modified_at.clone();
         item.replies.push(reply);
+        Ok(())
+    }
+
+    /// 修改批注正文并同步 `modified_at`（由调用方提供）。
+    /// 批注不存在或已软删时报错，口径与 [`AnnotationSidecar::reply_to`]
+    /// 一致；接入层改正在此入口，不要绕过校验直接改字段。
+    pub fn update_body(&mut self, id: &str, body: &str, modified_at: &str) -> Result<()> {
+        let item = self
+            .get_mut(id)
+            .ok_or_else(|| Error::InvalidAnnotation(format!("annotation not found: {id}")))?;
+        if item.deleted {
+            return Err(Error::InvalidAnnotation(format!(
+                "annotation is deleted: {id}"
+            )));
+        }
+        item.body = body.to_string();
+        item.modified_at = modified_at.to_string();
         Ok(())
     }
 

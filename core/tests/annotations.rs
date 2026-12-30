@@ -478,3 +478,42 @@ fn relocation_validates_quote_hash_and_preserves_ext() -> TestResult {
     ));
     Ok(())
 }
+
+#[test]
+fn update_body_updates_body_and_timestamp() -> TestResult {
+    let document = parse_doc(&[P1, P2, P3])?;
+    let mut sidecar = AnnotationSidecar::new(Some("report.docx".to_string()));
+    sidecar.add(sample_annotation(capture_quote_anchor(&document)?));
+
+    sidecar.update_body("ann-1", "复核后更新的正文。", "2026-12-29T12:00:00+08:00")?;
+    let item = sidecar.get("ann-1").ok_or("ann-1 missing")?;
+    assert_eq!(item.body, "复核后更新的正文。");
+    assert_eq!(item.modified_at, "2026-12-29T12:00:00+08:00");
+    // 正文编辑不触碰其它字段。
+    assert_eq!(item.created_at, "2026-12-29T10:00:00+08:00");
+    assert_eq!(item.status, AnnotationStatus::Open);
+    Ok(())
+}
+
+#[test]
+fn update_body_rejects_missing_and_deleted() -> TestResult {
+    let document = parse_doc(&[P1, P2, P3])?;
+    let mut sidecar = AnnotationSidecar::new(Some("report.docx".to_string()));
+    let mut deleted = sample_annotation(capture_quote_anchor(&document)?);
+    deleted.deleted = true;
+    sidecar.add(deleted);
+
+    // 不存在与已软删都报错，且已软删批注的正文不被改动。
+    assert!(matches!(
+        sidecar.update_body("missing", "x", "2026-12-29T12:00:00+08:00"),
+        Err(Error::InvalidAnnotation(_))
+    ));
+    assert!(matches!(
+        sidecar.update_body("ann-1", "x", "2026-12-29T12:00:00+08:00"),
+        Err(Error::InvalidAnnotation(_))
+    ));
+    let item = sidecar.get("ann-1").ok_or("ann-1 missing")?;
+    assert_eq!(item.body, "这段结论需要复核数据来源。");
+    assert_eq!(item.modified_at, "2026-12-29T10:00:00+08:00");
+    Ok(())
+}
