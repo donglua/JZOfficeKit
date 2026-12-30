@@ -1,6 +1,8 @@
 # 更新日志
 
-## 未发布
+## 0.23.0
+
+发布页面：[v0.23.0 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.23.0)。
 
 ### 批注（0.23 批次 1）
 
@@ -12,6 +14,20 @@
 - **XLSX / PPTX 锚点与重定位（`core`）**：锚点扩展到电子表格与演示文稿——XLSX 锚点记录工作表名与单元格引用（`XlsxAnchor`，复用搜索命中的单元格定位口径），PPTX 锚点记录幻灯片序号与元素内文本位置（`PptxAnchor`）；两者均保存引用原文片段、指纹与前后文，文档编辑后按引用原文重定位（`relocate_xlsx_anchor` / `relocate_pptx_anchor`），可跟随插入行与幻灯片顺序变化，原文消失或位置多义时同样判为孤立（orphaned）而不猜测错位。sidecar `schema_version` 保持 1 不变：新增锚点变体是 ADR-0002 预定的加法扩展，既有 DOCX 锚点序列化形状不变。
 - **PDF 几何锚点（`core`，仅 sidecar）**：新增 `PdfAnchor`（页序号 + 矩形区域），供查看器层以同一 sidecar 格式记录 PDF 批注。`core` 不解析 PDF，只负责该变体的存储与校验（坐标为有限值、宽高为正、锚点本体与扩展字段一致），不提供原文重定位。
 - **批注管理 API（`core`）**：`AnnotationSidecar` 补齐查看器接入所需的操作面——按状态 / 类型 / 是否包含软删筛选的列表查询（`AnnotationFilter`、`list`，默认不含软删）、新增批注（`insert`，校验 id 唯一与 PDF 锚点合法性）、追加回复（`reply_to`）、解决与重开（`resolve` / `reopen`）、软删除（`soft_delete`，重复软删为无操作）；已软删的批注不可再回复或变更状态。
+
+### 批注加固（`core`）
+
+- **sidecar 落盘与校验**：`save_path` 改为唯一临时文件 + `sync_all` + 重命名 + 目录同步的原子落盘；加载与 capture 期校验文档类型、定位器形状与 PDF / 文本锚点不变量，不合法数据明确报错、不静默接受；迁移链逐级回写 `schema_version`。
+- **重定位消歧**：候选纳入重叠匹配并设上限，消歧改为唯一上下文优先于旧位置，重定位保留锚点扩展字段；UTF-16 偏移改增量扫描。
+
+### 构建与桥接
+
+- **Cargo feature 模块化（`core`）**：解析能力按格式拆分 feature（默认含 docx / xlsx / pptx / csv / charts / search / annotations，`annotations` 依赖 `search`）；`zip` 改走 flate2 的 rust_backend，`roxmltree` 仅用 std。三处桥接（Android / HarmonyOS / macOS）统一转发 core feature 并去掉未用依赖；桥接层暂不转发 `annotations`（尚无对应的 JNI / NAPI / C-ABI 导出接口）。CI 新增 core feature 组合与 feature_flags 测试检查。
+
+### 搜索（`viewer-macos`）
+
+- **命中语义字段解码**：`OfficeSearchMatch` 补齐 `region` 与 `blockIndex` 解码，与 core 0.22 起的搜索 JSON 契约对齐。
+- **任意命中跳转**：`OfficePreviewController` 新增 `selectMatch(at:)`，可直接跳到任意一条命中（PPTX 切页、XLSX 切表、命中矩形高亮与视口滚动），供查看器实现搜索结果列表。
 
 ## 0.22.0
 
