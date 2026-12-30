@@ -44,6 +44,18 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked
 
+      - name: Check core Cargo feature combinations
+        shell: bash
+        run: |
+          cargo check -p jz-office-core --no-default-features --locked
+          for feat in docx xlsx pptx csv charts search annotations docx,charts xlsx,charts pptx,charts; do
+            cargo clippy -p jz-office-core --no-default-features --features "$feat" --locked -- -D warnings
+          done
+          cargo test -p jz-office-core --test feature_flags --no-default-features --locked
+          for feat in docx xlsx pptx; do
+            cargo test -p jz-office-core --test feature_flags --no-default-features --features "$feat" --locked
+          done
+
       - name: Run online and cache checks
         shell: bash
         run: |
