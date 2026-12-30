@@ -551,11 +551,22 @@ fn utf16_range_to_byte_range(text: &str, start: u32, end: u32) -> Option<(usize,
     }
 }
 
+/// 枚举 `needle` 在 `haystack` 中所有字符边界起点（包含重叠匹配）。
 fn find_occurrences(haystack: &str, needle: &str) -> Vec<usize> {
-    if needle.is_empty() {
+    if needle.is_empty() || needle.len() > haystack.len() {
         return Vec::new();
     }
-    haystack.match_indices(needle).map(|(idx, _)| idx).collect()
+    let mut hits = Vec::new();
+    let max_start = haystack.len() - needle.len();
+    for (byte_idx, _) in haystack.char_indices() {
+        if byte_idx > max_start {
+            break;
+        }
+        if haystack[byte_idx..].starts_with(needle) {
+            hits.push(byte_idx);
+        }
+    }
+    hits
 }
 
 // ---------------------------------------------------------------------------

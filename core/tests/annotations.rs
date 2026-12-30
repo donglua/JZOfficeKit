@@ -276,3 +276,46 @@ fn relocation_prefers_unique_context_over_stale_original_position() -> TestResul
     assert_eq!(relocated.suffix, " D");
     Ok(())
 }
+
+#[test]
+fn relocation_preserves_overlapping_match_position() -> TestResult {
+    let document = parse_doc(&["aaaa"])?;
+    let hits = document.search("aaa");
+    assert!(!hits.is_empty());
+    let locator = StructuredLocator::from(&hits[0]);
+    let anchor = DocxAnchor::capture(&document, &locator, 1, 4)?;
+    assert_eq!(anchor.quoted_text, "aaa");
+    assert_eq!(anchor.prefix, "a");
+    assert_eq!(anchor.suffix, "");
+
+    // 未编辑文档中 `"aaa"` 在 0 与 1 存在重叠匹配，不应被 match_indices 误移到 0..3。
+    let result = relocate_docx_anchor(&anchor, &document);
+    assert_eq!(
+        result.status,
+        jz_office_core::annotations::RelocationStatus::Located
+    );
+    let relocated = result.anchor.ok_or("relocated anchor missing")?;
+    assert_eq!(relocated.start_char, 1);
+    assert_eq!(relocated.end_char, 4);
+
+    // 若两处重叠匹配上下文均缺失（例如整段变为 "xaaaay" -> 只剩 0 处不匹配，改用
+    // "aaa" 重复出现且原位置被移到中间），应正确识别全部重叠候选。
+    let ambiguous = parse_doc(&["aaaaa"])?;
+    let mut shifted_anchor = anchor;
+    shifted_anchor.prefix = "x".to_string();
+    shifted_anchor.suffix = "y".to_string();
+    let shifted_result = relocate_docx_anchor(&shifted_anchor, &ambiguous);
+    // 原位置 1..4 仍唯一命中（上下文无匹配时回退原位置）；若把原位置改到越界处则应判孤立。
+    assert_eq!(
+        shifted_result.status,
+        jz_office_core::annotations::RelocationStatus::Located
+    );
+    shifted_anchor.start_char = 10;
+    shifted_anchor.end_char = 13;
+    let orphan_result = relocate_docx_anchor(&shifted_anchor, &ambiguous);
+    assert_eq!(
+        orphan_result.status,
+        jz_office_core::annotations::RelocationStatus::Orphaned
+    );
+    Ok(())
+}
