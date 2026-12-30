@@ -46,9 +46,36 @@ pub(crate) fn read(package: &mut Package) -> Result<Metadata> {
     let mut budget = PartBudget::default();
     let root = budget.xml(package, &main_part)?;
     match root.name.as_str() {
-        "document" => docx(&root),
-        "presentation" => pptx(&root),
-        "workbook" => xlsx(&root),
+        "document" => {
+            #[cfg(feature = "docx")]
+            {
+                docx(&root)
+            }
+            #[cfg(not(feature = "docx"))]
+            {
+                Err(Error::Invalid("DOCX support is disabled in this build"))
+            }
+        }
+        "presentation" => {
+            #[cfg(feature = "pptx")]
+            {
+                pptx(&root)
+            }
+            #[cfg(not(feature = "pptx"))]
+            {
+                Err(Error::Invalid("PPTX support is disabled in this build"))
+            }
+        }
+        "workbook" => {
+            #[cfg(feature = "xlsx")]
+            {
+                xlsx(&root)
+            }
+            #[cfg(not(feature = "xlsx"))]
+            {
+                Err(Error::Invalid("XLSX support is disabled in this build"))
+            }
+        }
         _ => Err(Error::Invalid("Only DOCX, PPTX and XLSX are supported")),
     }
 }
@@ -70,6 +97,7 @@ impl PartBudget {
     }
 }
 
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
 fn metadata(kind: Kind, width: f32, height: f32) -> Metadata {
     Metadata {
         schema_version: crate::model::schema_version(),
@@ -83,6 +111,7 @@ fn metadata(kind: Kind, width: f32, height: f32) -> Metadata {
 }
 
 /// DOCX：流式单页排版，宽度取自最后一个 sectPr 的 pgSz；页高依赖平台文本测量，返回 0
+#[cfg(feature = "docx")]
 fn docx(root: &Node) -> Result<Metadata> {
     let body = root
         .child("body")
@@ -98,6 +127,7 @@ fn docx(root: &Node) -> Result<Metadata> {
 }
 
 /// PPTX：幻灯片数取自 sldIdLst，尺寸取自 sldSz，不读取任何幻灯片部件
+#[cfg(feature = "pptx")]
 fn pptx(root: &Node) -> Result<Metadata> {
     let (width, height) = match root.child("sldSz") {
         Some(size) => (
@@ -121,6 +151,7 @@ fn pptx(root: &Node) -> Result<Metadata> {
 }
 
 /// XLSX：Sheet 名称与可见性取自 workbook.xml，不读取任何工作表部件
+#[cfg(feature = "xlsx")]
 fn xlsx(root: &Node) -> Result<Metadata> {
     let sheets = root
         .child("sheets")

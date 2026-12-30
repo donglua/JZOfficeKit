@@ -1,6 +1,7 @@
 /// 标准内置数字格式表：`numFmtId` 到格式串的映射。
 ///
 /// 仅覆盖纯文本渲染可无损表达的条目；条件段、分数与 DBNum 等仍通过 `None` 交由调用方回退原值。
+#[cfg(feature = "xlsx")]
 pub(super) const fn builtin(id: u32) -> Option<&'static str> {
     Some(match id {
         0 => "General",

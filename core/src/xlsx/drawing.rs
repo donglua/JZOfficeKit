@@ -120,35 +120,44 @@ pub(super) fn parse(
                 if chart_count > MAX_CHARTS_PER_SHEET {
                     return Err(Error::Limit("XLSX worksheet exceeds 128 charts"));
                 }
-                let Some(chart_path) = drawing_relationships
-                    .get(crate::pptx::relation_id(chart, "id"))
-                    .filter(|path| package.has(path))
-                    .cloned()
-                else {
-                    document.warn("XLSX charts with missing or external parts were omitted.");
-                    continue;
-                };
-                let chart_root = package.xml(&chart_path)?;
-                let theme = &workbook.theme;
-                let budget = &mut workbook.budget;
-                let Some(mut chart_elements) = crate::chart::render(
-                    &chart_root,
-                    frame.width,
-                    frame.height,
-                    theme,
-                    document,
-                    &mut |bytes| budget.text_bytes(bytes),
-                )?
-                else {
-                    continue;
-                };
-                for element in &mut chart_elements {
-                    // 共享引擎输出图表局部坐标；Sheet 与 PPTX 一样通过 transform 平移到目标坐标系。
-                    element.x += frame.x;
-                    element.y += frame.y;
-                    element.transform = crate::pptx::drawing::element_transform(element);
+                #[cfg(feature = "charts")]
+                {
+                    let Some(chart_path) = drawing_relationships
+                        .get(crate::pptx::relation_id(chart, "id"))
+                        .filter(|path| package.has(path))
+                        .cloned()
+                    else {
+                        document.warn("XLSX charts with missing or external parts were omitted.");
+                        continue;
+                    };
+                    let chart_root = package.xml(&chart_path)?;
+                    let theme = &workbook.theme;
+                    let budget = &mut workbook.budget;
+                    let Some(mut chart_elements) = crate::chart::render(
+                        &chart_root,
+                        frame.width,
+                        frame.height,
+                        theme,
+                        document,
+                        &mut |bytes| budget.text_bytes(bytes),
+                    )?
+                    else {
+                        continue;
+                    };
+                    for element in &mut chart_elements {
+                        // 共享引擎输出图表局部坐标；Sheet 与 PPTX 一样通过 transform 平移到目标坐标系。
+                        element.x += frame.x;
+                        element.y += frame.y;
+                        element.transform = crate::pptx::drawing::element_transform(element);
+                    }
+                    elements = chart_elements;
                 }
-                elements = chart_elements;
+                #[cfg(not(feature = "charts"))]
+                {
+                    let _ = chart;
+                    document.warn("XLSX charts are disabled in this build.");
+                    continue;
+                }
             }
             "pic" => {
                 let bounds = shape_bounds(payload, frame);

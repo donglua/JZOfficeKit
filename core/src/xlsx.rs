@@ -1,27 +1,46 @@
+#[cfg(feature = "xlsx")]
 mod appearance;
+#[cfg(feature = "xlsx")]
 mod cells;
+#[cfg(feature = "xlsx")]
 mod colors;
+#[cfg(feature = "xlsx")]
 mod coordinates;
+#[cfg_attr(not(feature = "xlsx"), allow(dead_code))]
 mod dates;
+#[cfg(feature = "xlsx")]
 mod drawing;
 mod format;
+#[cfg(feature = "xlsx")]
 mod styles;
+#[cfg(feature = "xlsx")]
 mod worksheet;
 
+#[cfg(feature = "charts")]
 pub(crate) use format::display as format_value;
 
+#[cfg(feature = "xlsx")]
 use crate::model::{Document, Kind};
+#[cfg(feature = "xlsx")]
 use crate::xml::Node;
+#[cfg(feature = "xlsx")]
 use crate::{Error, Package, Result};
+#[cfg(feature = "xlsx")]
 use styles::Style;
 
 // 工作表行列上限已收敛到 ParseLimits（默认 10,000 行 / 256 列），见 core::limits。
+#[cfg(feature = "xlsx")]
 const MAX_STYLES: usize = 2_048;
+#[cfg(feature = "xlsx")]
 pub(crate) const MAX_SHEETS: usize = 32;
+#[cfg(feature = "xlsx")]
 const MAX_CELLS: usize = 50_000;
+#[cfg(feature = "xlsx")]
 const MAX_TEXT: usize = 8 * 1024 * 1024;
+#[cfg(feature = "xlsx")]
 const MAX_PATH_COMMANDS: usize = 100_000;
 
+#[cfg(feature = "xlsx")]
 #[derive(Default)]
 struct Budget {
     cells: usize,
@@ -31,6 +50,7 @@ struct Budget {
     path_commands: usize,
 }
 
+#[cfg(feature = "xlsx")]
 impl Budget {
     fn text_bytes(&mut self, bytes: usize) -> Result<()> {
         self.text += bytes;
@@ -70,6 +90,7 @@ impl Budget {
     }
 }
 
+#[cfg(feature = "xlsx")]
 struct Workbook {
     styles: Vec<Style>,
     strings: Vec<String>,
@@ -78,6 +99,7 @@ struct Workbook {
     budget: Budget,
 }
 
+#[cfg(feature = "xlsx")]
 pub(crate) fn parse(package: &mut Package, part: &str, scope: crate::Scope) -> Result<Document> {
     let root = package.xml(part)?;
     let mut document = Document::new(Kind::XLSX);
@@ -184,6 +206,7 @@ pub(crate) fn parse(package: &mut Package, part: &str, scope: crate::Scope) -> R
     Ok(document)
 }
 
+#[cfg(feature = "xlsx")]
 fn related_xml(package: &mut Package, source: &str, kind: &str) -> Result<Option<Node>> {
     match package.related_by_type(source, kind)? {
         Some(part) => package.xml(&part).map(Some),
@@ -191,6 +214,7 @@ fn related_xml(package: &mut Package, source: &str, kind: &str) -> Result<Option
     }
 }
 
+#[cfg(feature = "xlsx")]
 fn boolean(value: &str, fallback: bool) -> Result<bool> {
     match value {
         "" => Ok(fallback),
@@ -200,6 +224,7 @@ fn boolean(value: &str, fallback: bool) -> Result<bool> {
     }
 }
 
+#[cfg(feature = "xlsx")]
 fn unsigned(value: &str) -> Result<u32> {
     if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
         return Err(Error::Invalid("Invalid XLSX integer"));
@@ -209,6 +234,7 @@ fn unsigned(value: &str) -> Result<u32> {
         .map_err(|_| Error::Invalid("Invalid XLSX integer"))
 }
 
+#[cfg(feature = "xlsx")]
 fn dimension(value: &str, fallback: f32, maximum: f32) -> Result<f32> {
     if value.is_empty() {
         return Ok(fallback);
@@ -222,6 +248,7 @@ fn dimension(value: &str, fallback: f32, maximum: f32) -> Result<f32> {
     Ok(value)
 }
 
+#[cfg(feature = "xlsx")]
 fn rich_text(node: &Node) -> String {
     let mut result = String::new();
     for child in &node.children {

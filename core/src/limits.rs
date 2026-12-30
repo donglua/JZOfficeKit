@@ -122,6 +122,10 @@ impl std::error::Error for LimitError {}
 
 /// 按图片文件头识别像素总数（宽 × 高）。只读文件头声明值，不解码像素数据；
 /// 无法识别的格式返回 `None`（按 0 像素处理，见 [`ParseLimits::max_image_pixels`]）。
+#[cfg_attr(
+    not(any(feature = "docx", feature = "xlsx", feature = "pptx")),
+    allow(dead_code)
+)]
 pub(crate) fn image_pixel_count(bytes: &[u8]) -> Option<u64> {
     fn be_u32(bytes: &[u8], offset: usize) -> Option<u32> {
         let slice = bytes.get(offset..offset + 4)?;

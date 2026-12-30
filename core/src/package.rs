@@ -7,6 +7,10 @@ use zip::ZipArchive;
 
 /// 图片像素计量时读取的文件头前缀上限。已支持格式的尺寸字段都位于
 /// 前 64 KiB 内（JPEG 需跳过若干标记段，放宽到 1 MiB 兜底）。
+#[cfg_attr(
+    not(any(feature = "docx", feature = "xlsx", feature = "pptx")),
+    allow(dead_code)
+)]
 const IMAGE_HEADER_PREFIX: usize = 1024 * 1024;
 
 trait ReadSeek: Read + Seek + Send {}
@@ -17,6 +21,10 @@ pub struct Package {
     read_bytes: u64,
     limits: ParseLimits,
     image_pixels: u64,
+    #[cfg_attr(
+        not(any(feature = "docx", feature = "xlsx", feature = "pptx")),
+        allow(dead_code)
+    )]
     counted_images: HashSet<String>,
 }
 
@@ -74,6 +82,10 @@ impl Package {
     /// 超过 [`ParseLimits::max_image_pixels`] 时把错误暂存，待解析收尾由
     /// `check_image_pixels` 统一抛出——图形解析路径多处只能返回 `Option`，
     /// 无法即时传播错误，延迟抛出可避免超限被静默吞掉。
+    #[cfg_attr(
+        not(any(feature = "docx", feature = "xlsx", feature = "pptx")),
+        allow(dead_code)
+    )]
     pub(crate) fn note_image_part(&mut self, part: &str) {
         if !self.counted_images.insert(part.to_owned()) || !self.has(part) {
             return;
@@ -100,6 +112,10 @@ impl Package {
     }
 
     /// 只读取部件的前 `max` 字节（用于文件头识别，不计入读取预算）
+    #[cfg_attr(
+        not(any(feature = "docx", feature = "xlsx", feature = "pptx")),
+        allow(dead_code)
+    )]
     fn read_prefix(&mut self, part: &str, max: usize) -> Result<Vec<u8>> {
         let entry = self.archive.by_name(part)?;
         let mut bytes = Vec::new();

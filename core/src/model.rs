@@ -313,12 +313,14 @@ impl Document {
     }
 
     /// 在当前文档模型中执行大小写不敏感的全文检索
+    #[cfg(feature = "search")]
     #[must_use]
     pub fn search(&self, query: &str) -> Vec<SearchMatch> {
         crate::search::search_document(self, query)
     }
 
     /// 以指定选项（大小写敏感 / 整词）在本文档模型中全文检索
+    #[cfg(feature = "search")]
     pub fn search_with_options(
         &self,
         query: &str,

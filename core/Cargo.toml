@@ -4,12 +4,29 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["docx", "xlsx", "pptx", "csv", "charts", "search", "annotations"]
+docx = []
+xlsx = []
+pptx = []
+csv = []
+charts = []
+search = []
+annotations = ["search"]
+
 [dependencies]
-zip = { version = "=2.4.2", default-features = false, features = ["deflate"] }
-roxmltree = "=0.20.0"
+# zip 2.4.2 的 `deflate` feature 会额外拉入压缩专用的 zopfli/bumpalo/log；
+# 改为显式组合 `deflate-flate2` + `flate2/rust_backend`，仅保留纯 Rust miniz_oxide 解压/压缩路径。
+zip = { version = "=2.4.2", default-features = false, features = ["deflate-flate2", "flate2"] }
+flate2 = { version = "=1.1.10", default-features = false, features = ["rust_backend"] }
+roxmltree = { version = "=0.20.0", default-features = false, features = ["std"] }
 serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = "=1.0.149"
 thiserror = "=2.0.17"
+
+[dev-dependencies]
+# 仅测试夹具使用 roxmltree 的 `range()` / `range_value()`，生产产物不开启 positions 特性。
+roxmltree = { version = "=0.20.0", default-features = false, features = ["std", "positions"] }
 
 [lints]
 workspace = true

@@ -2,6 +2,7 @@ use super::colors::Theme;
 use super::inheritance::{level_defaults, text_style};
 use super::numbering;
 use super::text_style::{apply_autofit, TextStyle};
+#[cfg(feature = "pptx")]
 use super::Budget;
 use crate::model::{Document, Paragraph, Run};
 use crate::xml::Node;
@@ -19,6 +20,7 @@ pub(crate) struct RunOverride {
     pub font_face: Option<String>,
 }
 
+#[cfg(feature = "pptx")]
 pub(super) struct Text<'a> {
     pub doc: &'a mut Document,
     pub theme: &'a Theme,
@@ -30,6 +32,7 @@ pub(super) struct Text<'a> {
     pub slide_pages: Option<&'a std::collections::HashMap<String, usize>>,
 }
 
+#[cfg(feature = "pptx")]
 impl Text<'_> {
     pub fn read(&mut self, body: &Node) -> Result<Vec<Paragraph>> {
         read_paragraphs_inner(

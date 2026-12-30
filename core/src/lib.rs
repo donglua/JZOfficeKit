@@ -1,22 +1,38 @@
+#[cfg(feature = "annotations")]
 pub mod annotations;
+#[cfg(all(
+    feature = "charts",
+    any(feature = "docx", feature = "xlsx", feature = "pptx")
+))]
 mod chart;
+#[cfg(feature = "csv")]
 mod csv;
+#[cfg(feature = "docx")]
 mod docx;
 pub mod limits;
 mod metadata;
 pub mod model;
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
 pub(crate) mod numbering;
 mod package;
 mod package_cache;
 mod parse_cache;
+#[cfg(any(feature = "pptx", feature = "docx", feature = "xlsx"))]
 mod pptx;
+#[cfg(feature = "search")]
 pub mod search;
 pub mod spreadsheet;
+#[cfg(feature = "csv")]
 mod text_encoding;
+#[cfg(any(
+    feature = "xlsx",
+    all(feature = "charts", any(feature = "docx", feature = "pptx"))
+))]
 mod xlsx;
 mod xml;
 mod zip_directory;
 
+#[cfg(feature = "annotations")]
 pub use annotations::{
     relocate_docx_anchor, relocate_pptx_anchor, relocate_xlsx_anchor, Anchor, AnchorRegion,
     AnchorRelocation, Annotation, AnnotationFilter, AnnotationKind, AnnotationSidecar,
@@ -25,6 +41,7 @@ pub use annotations::{
 };
 pub use limits::{LimitError, LimitKind, ParseLimits};
 pub use package::Package;
+#[cfg(feature = "search")]
 pub use search::{
     prewarm_search_index, search_document, search_document_with_options, search_path,
     search_path_to_json, search_path_with_options, search_path_with_options_to_json, SearchOptions,
@@ -49,9 +66,11 @@ pub enum Scope {
 impl Scope {
     /// DOCX 首屏解析的正文块预算。按 14pt 行高与 6pt 段后距推算，约 40 块足以铺满一张 A4 首页，
     /// 再多不改变封面像素，只增加排版时间。
+    #[cfg(feature = "docx")]
     const FIRST_VIEWPORT_BLOCKS: usize = 40;
 
     /// 该范围下 DOCX 允许解析的正文块数量；`None` 表示不设额外预算
+    #[cfg(feature = "docx")]
     pub(crate) fn block_budget(self) -> Option<usize> {
         match self {
             Self::Full => None,
@@ -109,6 +128,7 @@ fn parse_path_scoped_with_limits(
     scope: Scope,
     limits: ParseLimits,
 ) -> Result<model::Document> {
+    #[cfg(feature = "csv")]
     if let Some(delimited_kind) = csv::detect_path_kind(path) {
         let mut file = std::fs::File::open(path)?;
         if !csv::has_zip_signature(&mut file)? {
@@ -153,6 +173,7 @@ pub fn parse_path_scoped_to_json(path: &Path, scope: Scope) -> Result<String> {
 /// 轻量元数据速读：只读取格式与页数所需的部件，输出与完整解析同形的空壳模型
 pub fn metadata_path_to_json(path: &Path) -> Result<String> {
     parse_cache::cached_json(path, parse_cache::Family::Metadata, || {
+        #[cfg(feature = "csv")]
         let document = if csv::detect_path_kind(path).is_some() {
             let mut file = std::fs::File::open(path)?;
             if !csv::has_zip_signature(&mut file)? {
@@ -162,6 +183,11 @@ pub fn metadata_path_to_json(path: &Path) -> Result<String> {
                 metadata::read(&mut package)?
             }
         } else {
+            let mut package = Package::new(std::fs::File::open(path)?)?;
+            metadata::read(&mut package)?
+        };
+        #[cfg(not(feature = "csv"))]
+        let document = {
             let mut package = Package::new(std::fs::File::open(path)?)?;
             metadata::read(&mut package)?
         };
@@ -199,6 +225,7 @@ fn parse_reader_scoped_with_limits(
 }
 
 pub(crate) fn parse_package(package: &mut Package, scope: Scope) -> Result<model::Document> {
+    let _ = scope;
     let part = package
         .related_by_type("", "officeDocument")?
         .ok_or(Error::Invalid(
@@ -206,9 +233,36 @@ pub(crate) fn parse_package(package: &mut Package, scope: Scope) -> Result<model
         ))?;
     let root = package.xml(&part)?;
     let document = match root.name.as_str() {
-        "document" => docx::parse(package, &part, scope),
-        "presentation" => pptx::parse(package, &part, scope),
-        "workbook" => xlsx::parse(package, &part, scope),
+        "document" => {
+            #[cfg(feature = "docx")]
+            {
+                docx::parse(package, &part, scope)
+            }
+            #[cfg(not(feature = "docx"))]
+            {
+                Err(Error::Invalid("DOCX support is disabled in this build"))
+            }
+        }
+        "presentation" => {
+            #[cfg(feature = "pptx")]
+            {
+                pptx::parse(package, &part, scope)
+            }
+            #[cfg(not(feature = "pptx"))]
+            {
+                Err(Error::Invalid("PPTX support is disabled in this build"))
+            }
+        }
+        "workbook" => {
+            #[cfg(feature = "xlsx")]
+            {
+                xlsx::parse(package, &part, scope)
+            }
+            #[cfg(not(feature = "xlsx"))]
+            {
+                Err(Error::Invalid("XLSX support is disabled in this build"))
+            }
+        }
         _ => Err(Error::Invalid("Only DOCX, PPTX and XLSX are supported")),
     }?;
     // 图片像素计量在各格式的图形解析路径中累计（部分路径只能返回 Option，
@@ -230,6 +284,7 @@ pub fn read_part_limited(path: &Path, part: &str, limit: u64) -> Result<Vec<u8>>
 /// 清空当前已打开的文档包缓存、ZIP 索引句柄、检索文本缓存与解析结果缓存
 pub fn clear_package_cache() {
     package_cache::clear();
+    #[cfg(feature = "search")]
     search::clear_cache();
     parse_cache::clear();
 }
@@ -237,6 +292,7 @@ pub fn clear_package_cache() {
 /// 从全局 Package 缓存、检索文本缓存与解析结果缓存中精准淘汰指定路径
 pub fn evict_package_cache(path: &Path) {
     package_cache::evict(path);
+    #[cfg(feature = "search")]
     search::evict_cache(path);
     parse_cache::evict(path);
 }

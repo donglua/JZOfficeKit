@@ -27,7 +27,16 @@ impl Render<'_> {
     ) -> Result<Vec<Element>> {
         let data = shape.child("graphic").and_then(|n| n.child("graphicData"));
         if let Some(chart) = data.and_then(|n| n.child("chart")) {
-            return self.chart(part, chart, bounds);
+            #[cfg(feature = "charts")]
+            {
+                return self.chart(part, chart, bounds);
+            }
+            #[cfg(not(feature = "charts"))]
+            {
+                let _ = chart;
+                self.doc.warn("PPTX charts are disabled in this build.");
+                return Ok(Vec::new());
+            }
         }
         if let Some(ole) = data.and_then(|n| {
             n.child("oleObj").or_else(|| {

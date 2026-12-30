@@ -1,3 +1,8 @@
+#![cfg_attr(
+    not(any(feature = "docx", feature = "xlsx", feature = "pptx")),
+    allow(dead_code)
+)]
+
 use crate::{Error, Result};
 
 #[derive(Debug, Clone)]

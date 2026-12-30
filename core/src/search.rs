@@ -289,6 +289,7 @@ impl SearchIndex {
     }
 
     /// 供批注锚点模块复用同一份条目遍历，保证锚点定位与检索命中共用一套坐标口径
+    #[cfg(feature = "annotations")]
     pub(crate) fn entries(&self) -> &[SearchEntry] {
         &self.entries
     }

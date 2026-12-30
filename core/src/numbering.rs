@@ -1,3 +1,4 @@
+#[cfg(any(feature = "pptx", feature = "xlsx"))]
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Numeral {
     Decimal,
@@ -5,6 +6,7 @@ pub(crate) enum Numeral {
     Roman,
 }
 
+#[cfg(feature = "docx")]
 pub(crate) fn format_num(number: u32, num_fmt: &str) -> String {
     match num_fmt {
         "lowerLetter" => alphabetic(number, false),
@@ -27,6 +29,7 @@ pub(crate) fn alphabetic(number: u32, uppercase: bool) -> String {
     letter.to_string().repeat(repeat)
 }
 
+#[cfg(any(feature = "pptx", feature = "xlsx"))]
 pub(crate) fn format_scheme(number: u32, scheme: &str) -> Option<String> {
     let (numeral, uppercase, prefix, suffix) = match scheme {
         "arabicPeriod" => (Numeral::Decimal, false, "", ". "),

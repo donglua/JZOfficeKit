@@ -168,6 +168,7 @@ impl Parser<'_> {
         Ok(())
     }
 
+    #[cfg(feature = "charts")]
     fn parse_chart(&mut self, reference: &Node, width: f32, height: f32) -> Result<Vec<Element>> {
         let Some(target) = self
             .relationships
@@ -197,6 +198,18 @@ impl Parser<'_> {
         );
         self.text_bytes = text_bytes;
         Ok(rendered?.unwrap_or_default())
+    }
+
+    #[cfg(not(feature = "charts"))]
+    fn parse_chart(
+        &mut self,
+        _reference: &Node,
+        _width: f32,
+        _height: f32,
+    ) -> Result<Vec<Element>> {
+        self.document
+            .warn("DOCX charts are disabled in this build.");
+        Ok(Vec::new())
     }
 
     fn push_drawing_element(&self, element: Element, out: &mut Vec<Element>) -> Result<()> {
