@@ -1486,7 +1486,10 @@ mod tests {
             }
         })?;
         assert_eq!(seen_steps, vec![(0, None), (1, Some(1))]);
-        assert_eq!(migrated.get("schema_version").and_then(|v| v.as_u64()), Some(2));
+        assert_eq!(
+            migrated.get("schema_version").and_then(|v| v.as_u64()),
+            Some(2)
+        );
         assert_eq!(migrated.get("step2").and_then(|v| v.as_bool()), Some(true));
         Ok(())
     }

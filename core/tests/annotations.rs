@@ -113,10 +113,8 @@ fn sidecar_save_and_load_path_round_trip() -> TestResult {
 
 #[test]
 fn sidecar_save_path_overwrites_preserves_perms_and_cleans_tmp() -> TestResult {
-    let dir = std::env::temp_dir().join(format!(
-        "jz-office-annotations-save-{}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("jz-office-annotations-save-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
 
     let path_a = dir.join("a.json");
