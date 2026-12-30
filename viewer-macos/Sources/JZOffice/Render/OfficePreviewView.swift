@@ -67,6 +67,8 @@ public final class OfficePreviewController: ObservableObject {
 
     @Published internal var targetHighlightRect: CGRect? = nil
     internal var currentFilePath: String? = nil
+    /// 每次 loadDocument 递增；异步解析完成后用它丢弃过期的加载结果。
+    internal var loadGeneration: UInt = 0
     private var activeSearchTask: Task<Void, Never>? = nil
 
     private var pageListeners: [UUID: (Int, Int) -> Void] = [:]
@@ -573,7 +575,17 @@ public struct OfficePreviewView: View {
     }
 
     @MainActor
-    private func loadDocument(from url: URL) async {
+    func loadDocument(
+        from url: URL,
+        parseDocument: @escaping @Sendable (String) async throws -> OfficeDocument = { path in
+            try await Task.detached(priority: .userInitiated) {
+                return try NativeCore.parseDocument(at: path)
+            }.value
+        }
+    ) async {
+        guard !Task.isCancelled else { return }
+        controller.loadGeneration &+= 1
+        let generation = controller.loadGeneration
         controller.imageLoader?.close()
         controller.imageLoader = nil
         controller.isLoading = true
@@ -589,9 +601,10 @@ public struct OfficePreviewView: View {
 
         let path = url.path
         do {
-            let parsed = try await Task.detached(priority: .userInitiated) {
-                return try NativeCore.parseDocument(at: path)
-            }.value
+            let parsed = try await parseDocument(path)
+            // `.task(id: fileURL)` 会在切文档时取消旧任务，但 detached 解析会继续跑完；
+            // 这里用取消状态 + generation 丢弃过期结果，避免旧文档覆盖新文档状态。
+            guard !Task.isCancelled, generation == controller.loadGeneration else { return }
 
             let loader = OfficeImageLoader(filePath: path) { [weak controller] in
                 controller?.notifyImageDecoded()
@@ -620,6 +633,7 @@ public struct OfficePreviewView: View {
             onLoaded?(info)
             onPageChange?(initialPage, effectivePageCount)
         } catch {
+            guard !Task.isCancelled, generation == controller.loadGeneration else { return }
             controller.isLoading = false
             controller.errorMessage = error.localizedDescription
             onError?(error)
