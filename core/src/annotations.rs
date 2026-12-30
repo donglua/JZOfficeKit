@@ -192,6 +192,16 @@ impl DocxAnchor {
         start_char: u32,
         end_char: u32,
     ) -> Result<Self> {
+        if !matches!(document.kind, Kind::DOCX) {
+            return Err(Error::InvalidAnnotation(
+                "docx anchor requires a DOCX document".to_string(),
+            ));
+        }
+        if locator.region.is_none() || locator.block_index.is_none() {
+            return Err(Error::InvalidAnnotation(
+                "docx anchor locator requires region and block_index".to_string(),
+            ));
+        }
         let text = entry_text(document, locator).ok_or_else(|| {
             Error::InvalidAnnotation(format!("anchor paragraph not found: {locator:?}"))
         })?;

@@ -241,6 +241,18 @@ fn capture_rejects_out_of_bounds_range() -> TestResult {
     let locator = StructuredLocator::from(&hits[0]);
     let err = DocxAnchor::capture(&document, &locator, 0, 10_000);
     assert!(matches!(err, Err(Error::InvalidAnnotation(_))));
+    let mut no_region = locator.clone();
+    no_region.region = None;
+    assert!(matches!(
+        DocxAnchor::capture(&document, &no_region, 0, 2),
+        Err(Error::InvalidAnnotation(_))
+    ));
+    let mut no_block = locator;
+    no_block.block_index = None;
+    assert!(matches!(
+        DocxAnchor::capture(&document, &no_block, 0, 2),
+        Err(Error::InvalidAnnotation(_))
+    ));
     Ok(())
 }
 

@@ -3,8 +3,8 @@ pub mod support;
 
 use jz_office_core::annotations::{
     relocate_pptx_anchor, relocate_xlsx_anchor, Anchor, Annotation, AnnotationFilter,
-    AnnotationKind, AnnotationSidecar, AnnotationStatus, PdfAnchor, PptxAnchor, RelocationStatus,
-    Reply, StructuredLocator, XlsxAnchor,
+    AnnotationKind, AnnotationSidecar, AnnotationStatus, DocxAnchor, PdfAnchor, PptxAnchor,
+    RelocationStatus, Reply, StructuredLocator, XlsxAnchor,
 };
 use jz_office_core::model::Document;
 use jz_office_core::{parse_reader, Error};
@@ -51,6 +51,30 @@ fn capture_xlsx(document: &Document) -> TestResult<XlsxAnchor> {
         hit.start_char,
         hit.end_char,
     )?)
+}
+
+#[test]
+fn docx_capture_rejects_non_docx_documents() -> TestResult {
+    let xlsx_doc = base_xlsx()?;
+    let xlsx_hit = &xlsx_doc.search(QUOTE)[0];
+    let xlsx_err = DocxAnchor::capture(
+        &xlsx_doc,
+        &StructuredLocator::from(xlsx_hit),
+        xlsx_hit.start_char,
+        xlsx_hit.end_char,
+    );
+    assert!(matches!(xlsx_err, Err(Error::InvalidAnnotation(_))));
+
+    let pptx_doc = base_pptx()?;
+    let pptx_hit = &pptx_doc.search(QUOTE)[0];
+    let pptx_err = DocxAnchor::capture(
+        &pptx_doc,
+        &StructuredLocator::from(pptx_hit),
+        pptx_hit.start_char,
+        pptx_hit.end_char,
+    );
+    assert!(matches!(pptx_err, Err(Error::InvalidAnnotation(_))));
+    Ok(())
 }
 
 #[test]
