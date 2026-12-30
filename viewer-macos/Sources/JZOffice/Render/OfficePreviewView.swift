@@ -427,8 +427,12 @@ public struct OfficePreviewView: View {
                     let canvasW = Self.canvasFrameDimension(scaled: scaledW, viewport: viewportGeo.size.width, kind: doc.kind)
                     let canvasH = Self.canvasFrameDimension(scaled: scaledH, viewport: viewportGeo.size.height, kind: doc.kind)
 
+                    let scrollAxes: Axis.Set = Self.needsHorizontalScroll(kind: doc.kind, scaledWidth: scaledW, viewportWidth: viewportGeo.size.width)
+                        ? [.horizontal, .vertical]
+                        : [.vertical]
+
                     ScrollViewReader { scrollProxy in
-                        ScrollView([.horizontal, .vertical], showsIndicators: true) {
+                        ScrollView(scrollAxes, showsIndicators: true) {
                             ZStack(alignment: .topLeading) {
                                 OfficeCanvasRepresentable(
                                     document: doc,
@@ -518,6 +522,11 @@ public struct OfficePreviewView: View {
     }
 
     /// 画布外边距：DOCX/PPTX 保留 16pt 纸张留白，XLSX 行列标头贴合视口左上角不留外边距
+    internal static func needsHorizontalScroll(kind: OfficeKind, scaledWidth: CGFloat, viewportWidth: CGFloat) -> Bool {
+        if kind == .xlsx { return true }
+        return scaledWidth > viewportWidth - canvasPadding(for: kind) * 2
+    }
+
     internal static func canvasPadding(for kind: OfficeKind) -> CGFloat {
         kind == .xlsx ? 0 : 16
     }
