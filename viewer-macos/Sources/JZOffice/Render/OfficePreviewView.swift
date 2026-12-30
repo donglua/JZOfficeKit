@@ -314,6 +314,15 @@ public final class OfficePreviewController: ObservableObject {
         return true
     }
 
+    /// 直接定位到指定序号的命中项（供搜索结果列表点击跳转使用）
+    @discardableResult
+    public func selectMatch(at index: Int) -> Bool {
+        guard index >= 0 && index < searchResults.count else { return false }
+        currentMatchIndex = index
+        updateTargetForCurrentMatch()
+        return true
+    }
+
     public func clearSearch() {
         activeSearchTask?.cancel()
         searchQuery = ""

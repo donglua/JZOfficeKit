@@ -448,6 +448,14 @@ struct JZOfficeTests {
         #expect(controller.findPrevious())
         #expect(controller.currentMatchIndex == 0)
 
+        // selectMatch 直接定位与越界拒绝
+        #expect(controller.selectMatch(at: 1))
+        #expect(controller.currentMatchIndex == 1)
+        #expect(!controller.selectMatch(at: 2))
+        #expect(controller.currentMatchIndex == 1)
+        #expect(!controller.selectMatch(at: -1))
+        #expect(controller.currentMatchIndex == 1)
+
         // 清空检索
         controller.clearSearch()
         #expect(controller.searchQuery == "")
