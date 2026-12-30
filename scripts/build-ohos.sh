@@ -14,6 +14,7 @@ echo "==> [1/3] Building native library and syncing .so / index.d.ts..."
 
 echo "==> [2/3] Syncing docs..."
 cp -f "${ROOT_DIR}/LICENSE" "${HAR_DIR}/LICENSE"
+cp -f "${ROOT_DIR}/NOTICE" "${HAR_DIR}/NOTICE"
 if [[ ! -f "${HAR_DIR}/README.md" && -f "${ROOT_DIR}/README.md" ]]; then
     cp -f "${ROOT_DIR}/README.md" "${HAR_DIR}/README.md"
 fi
