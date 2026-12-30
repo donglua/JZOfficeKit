@@ -395,7 +395,15 @@ fn create_unique_temp_file(parent: &Path, file_name: &str) -> Result<(PathBuf, s
 }
 
 /// 把任意旧版 sidecar JSON 迁移到当前 schema。缺 `schema_version` 视为 0 版。
-fn migrate_to_current(mut value: serde_json::Value) -> Result<serde_json::Value> {
+fn migrate_to_current(value: serde_json::Value) -> Result<serde_json::Value> {
+    migrate_to_version(value, SIDECAR_SCHEMA_VERSION, migrate_step)
+}
+
+fn migrate_to_version(
+    mut value: serde_json::Value,
+    target_version: u32,
+    mut step: impl FnMut(serde_json::Value, u32) -> Result<serde_json::Value>,
+) -> Result<serde_json::Value> {
     let mut version = match value.get("schema_version") {
         None => 0,
         Some(raw) => u32::try_from(raw.as_u64().ok_or_else(|| {
@@ -403,15 +411,22 @@ fn migrate_to_current(mut value: serde_json::Value) -> Result<serde_json::Value>
         })?)
         .map_err(|_| Error::InvalidAnnotation("schema_version is out of range".to_string()))?,
     };
-    if version > SIDECAR_SCHEMA_VERSION {
+    if version > target_version {
         return Err(Error::UnsupportedSidecarVersion {
             found: version,
-            supported: SIDECAR_SCHEMA_VERSION,
+            supported: target_version,
         });
     }
-    while version < SIDECAR_SCHEMA_VERSION {
-        value = migrate_step(value, version)?;
+    while version < target_version {
+        value = step(value, version)?;
         version += 1;
+        let root = value.as_object_mut().ok_or_else(|| {
+            Error::InvalidAnnotation("sidecar root must be an object".to_string())
+        })?;
+        root.insert(
+            "schema_version".to_string(),
+            serde_json::Value::from(version),
+        );
     }
     Ok(value)
 }
@@ -431,10 +446,7 @@ fn migrate_0_to_1(mut value: serde_json::Value) -> Result<serde_json::Value> {
     let root = value
         .as_object_mut()
         .ok_or_else(|| Error::InvalidAnnotation("sidecar root must be an object".to_string()))?;
-    root.insert(
-        "schema_version".to_string(),
-        serde_json::Value::from(SIDECAR_SCHEMA_VERSION),
-    );
+    root.insert("schema_version".to_string(), serde_json::Value::from(1));
     if let Some(items) = root.get_mut("annotations").and_then(|v| v.as_array_mut()) {
         for item in items.iter_mut() {
             let Some(obj) = item.as_object_mut() else {
@@ -1447,6 +1459,35 @@ impl AnnotationSidecar {
             item.deleted = true;
             item.modified_at = modified_at.to_string();
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multi_step_migration_updates_schema_version_per_step() -> Result<()> {
+        let input: serde_json::Value = serde_json::json!({ "annotations": [] });
+        let mut seen_steps = Vec::new();
+        let migrated = migrate_to_version(input, 2, |mut value, from| {
+            let current = value.get("schema_version").and_then(|v| v.as_u64());
+            seen_steps.push((from, current));
+            match from {
+                0 => migrate_0_to_1(value),
+                1 => {
+                    if let Some(root) = value.as_object_mut() {
+                        root.insert("step2".to_string(), serde_json::Value::from(true));
+                    }
+                    Ok(value)
+                }
+                _ => Err(Error::InvalidAnnotation(format!("unexpected step {from}"))),
+            }
+        })?;
+        assert_eq!(seen_steps, vec![(0, None), (1, Some(1))]);
+        assert_eq!(migrated.get("schema_version").and_then(|v| v.as_u64()), Some(2));
+        assert_eq!(migrated.get("step2").and_then(|v| v.as_bool()), Some(true));
         Ok(())
     }
 }

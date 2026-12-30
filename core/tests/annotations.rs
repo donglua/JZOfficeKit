@@ -207,6 +207,16 @@ fn unknown_newer_schema_version_is_rejected() -> TestResult {
         }
         other => panic!("expected UnsupportedSidecarVersion, got {other:?}"),
     }
+    for invalid in [
+        r#"{ "schema_version": "1", "annotations": [] }"#,
+        r#"{ "schema_version": 1.5, "annotations": [] }"#,
+        r#"{ "schema_version": -1, "annotations": [] }"#,
+    ] {
+        assert!(matches!(
+            AnnotationSidecar::from_json(invalid),
+            Err(Error::InvalidAnnotation(_))
+        ));
+    }
     Ok(())
 }
 
