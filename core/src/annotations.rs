@@ -30,6 +30,10 @@ pub const SIDECAR_SCHEMA_VERSION: u32 = 1;
 /// 引用原文前后各保留的上下文字符数，用于重定位时消歧同段重复文本。
 const CONTEXT_CHARS: usize = 32;
 
+/// 单次重定位允许扫描的最大候选数，超过即判孤立，避免高频短词放大耗时与内存。
+/// 口径与 [`crate::search::MAX_SEARCH_MATCHES`] 一致。
+pub const MAX_RELOCATION_CANDIDATES: usize = 1_000;
+
 /// 批注类型：高亮（可不带正文）或文字批注。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -434,9 +438,16 @@ pub fn relocate_docx_anchor(anchor: &DocxAnchor, document: &Document) -> Relocat
         return orphaned;
     }
     let index = SearchIndex::from_document(document);
-    let mut candidates: Vec<DocxAnchor> = Vec::new();
+    let mut candidates: Vec<CandidateRef<'_>> = Vec::new();
     for entry in index.entries() {
         if entry.region.is_none() {
+            continue;
+        }
+        let remaining = MAX_RELOCATION_CANDIDATES.saturating_sub(candidates.len());
+        let Some(hits) = scan_occurrences(&entry.text, &anchor.quoted_text, remaining) else {
+            return orphaned;
+        };
+        if hits.is_empty() {
             continue;
         }
         let locator = StructuredLocator {
@@ -448,14 +459,15 @@ pub fn relocate_docx_anchor(anchor: &DocxAnchor, document: &Document) -> Relocat
             row: entry.row,
             column: entry.column,
         };
-        for start_byte in find_occurrences(&entry.text, &anchor.quoted_text) {
-            let end_byte = start_byte + anchor.quoted_text.len();
-            candidates.push(build_anchor(
-                locator.clone(),
-                &entry.text,
-                start_byte,
-                end_byte,
-            ));
+        for hit in hits {
+            candidates.push(CandidateRef {
+                locator: locator.clone(),
+                text: &entry.text,
+                start_byte: hit.start_byte,
+                end_byte: hit.end_byte,
+                start_char: hit.start_char,
+                end_char: hit.end_char,
+            });
         }
     }
     // 消歧顺序与其它格式锚点共用同一实现（见 `disambiguate`）：
@@ -467,13 +479,20 @@ pub fn relocate_docx_anchor(anchor: &DocxAnchor, document: &Document) -> Relocat
                 && candidate.start_char == anchor.start_char
                 && candidate.end_char == anchor.end_char
         },
-        |candidate| (candidate.prefix.as_str(), candidate.suffix.as_str()),
+        |candidate| context_slices(candidate.text, candidate.start_byte, candidate.end_byte),
         &anchor.prefix,
         &anchor.suffix,
     ) {
         Some(found) => Relocation {
             status: RelocationStatus::Located,
-            anchor: Some(found),
+            anchor: Some(build_anchor_with_offsets(
+                found.locator,
+                found.text,
+                found.start_byte,
+                found.end_byte,
+                found.start_char,
+                found.end_char,
+            )),
         },
         None => orphaned,
     }
@@ -507,6 +526,27 @@ fn build_anchor(
     end_byte: usize,
 ) -> DocxAnchor {
     let core = core_from_bytes(paragraph_text, start_byte, end_byte);
+    DocxAnchor {
+        locator,
+        start_char: core.start_char,
+        end_char: core.end_char,
+        quote_hash: core.quote_hash,
+        quoted_text: core.quoted_text,
+        prefix: core.prefix,
+        suffix: core.suffix,
+        ext: LocatorExtension::default(),
+    }
+}
+
+fn build_anchor_with_offsets(
+    locator: StructuredLocator,
+    paragraph_text: &str,
+    start_byte: usize,
+    end_byte: usize,
+    start_char: u32,
+    end_char: u32,
+) -> DocxAnchor {
+    let core = core_from_offsets(paragraph_text, start_byte, end_byte, start_char, end_char);
     DocxAnchor {
         locator,
         start_char: core.start_char,
@@ -561,22 +601,65 @@ fn utf16_range_to_byte_range(text: &str, start: u32, end: u32) -> Option<(usize,
     }
 }
 
-/// 枚举 `needle` 在 `haystack` 中所有字符边界起点（包含重叠匹配）。
-fn find_occurrences(haystack: &str, needle: &str) -> Vec<usize> {
+#[derive(Clone)]
+struct CandidateRef<'a> {
+    locator: StructuredLocator,
+    text: &'a str,
+    start_byte: usize,
+    end_byte: usize,
+    start_char: u32,
+    end_char: u32,
+}
+
+struct OccurrenceHit {
+    start_byte: usize,
+    end_byte: usize,
+    start_char: u32,
+    end_char: u32,
+}
+
+/// 单遍扫描 `needle` 在 `haystack` 中所有字符边界起点（包含重叠匹配），
+/// 同步维护 UTF-16 码元偏移避免 O(n²) 重复计算；候选数超过 `limit` 时返回 `None`。
+fn scan_occurrences(haystack: &str, needle: &str, limit: usize) -> Option<Vec<OccurrenceHit>> {
     if needle.is_empty() || needle.len() > haystack.len() {
-        return Vec::new();
+        return Some(Vec::new());
     }
-    let mut hits = Vec::new();
+    let needle_utf16 = utf16_len(needle);
     let max_start = haystack.len() - needle.len();
-    for (byte_idx, _) in haystack.char_indices() {
+    let mut hits = Vec::new();
+    let mut utf16_pos = 0_u32;
+    for (byte_idx, ch) in haystack.char_indices() {
         if byte_idx > max_start {
             break;
         }
         if haystack[byte_idx..].starts_with(needle) {
-            hits.push(byte_idx);
+            if hits.len() >= limit {
+                return None;
+            }
+            hits.push(OccurrenceHit {
+                start_byte: byte_idx,
+                end_byte: byte_idx + needle.len(),
+                start_char: utf16_pos,
+                end_char: utf16_pos + needle_utf16,
+            });
         }
+        utf16_pos += u32::try_from(ch.len_utf16()).unwrap_or(1);
     }
-    hits
+    Some(hits)
+}
+
+/// 提取字节区间前后各至多 [`CONTEXT_CHARS`] 个字符的零拷贝切片。
+fn context_slices(text: &str, start_byte: usize, end_byte: usize) -> (&str, &str) {
+    let prefix_start = text[..start_byte]
+        .char_indices()
+        .rev()
+        .nth(CONTEXT_CHARS.saturating_sub(1))
+        .map_or(0, |(idx, _)| idx);
+    let suffix_end = text[end_byte..]
+        .char_indices()
+        .nth(CONTEXT_CHARS)
+        .map_or(text.len(), |(idx, _)| end_byte + idx);
+    (&text[prefix_start..start_byte], &text[end_byte..suffix_end])
 }
 
 // ---------------------------------------------------------------------------
@@ -612,23 +695,28 @@ fn text_anchor_core(text: &str, start_char: u32, end_char: u32) -> Result<TextAn
 
 /// 按字节区间组装锚点内核（摘录引用、指纹与前后文）。
 fn core_from_bytes(text: &str, start_byte: usize, end_byte: usize) -> TextAnchorCore {
+    let start_char = utf16_len(&text[..start_byte]);
+    let end_char = start_char + utf16_len(&text[start_byte..end_byte]);
+    core_from_offsets(text, start_byte, end_byte, start_char, end_char)
+}
+
+/// 按已算好的 UTF-16 偏移组装锚点内核（重定位时只对最终胜出候选物化）。
+fn core_from_offsets(
+    text: &str,
+    start_byte: usize,
+    end_byte: usize,
+    start_char: u32,
+    end_char: u32,
+) -> TextAnchorCore {
     let quoted_text = text[start_byte..end_byte].to_string();
-    let prefix: String = text[..start_byte]
-        .chars()
-        .rev()
-        .take(CONTEXT_CHARS)
-        .collect::<Vec<char>>()
-        .into_iter()
-        .rev()
-        .collect();
-    let suffix: String = text[end_byte..].chars().take(CONTEXT_CHARS).collect();
+    let (prefix, suffix) = context_slices(text, start_byte, end_byte);
     TextAnchorCore {
-        start_char: utf16_len(&text[..start_byte]),
-        end_char: utf16_len(&text[..end_byte]),
+        start_char,
+        end_char,
         quote_hash: quote_fingerprint(&quoted_text),
         quoted_text,
-        prefix,
-        suffix,
+        prefix: prefix.to_string(),
+        suffix: suffix.to_string(),
     }
 }
 
@@ -637,6 +725,7 @@ fn core_from_bytes(text: &str, start_byte: usize, end_byte: usize) -> TextAnchor
 /// - 上下文唯一匹配时直接采用（避免插入段落/行后原坐标恰好落到另一处重复文本）；
 /// - 多个候选上下文均匹配时，再用原位置消歧；
 /// - 上下文无匹配时，回退到原位置（仅唯一命中时采纳）；
+///
 /// 仍多义或无候选时返回 `None`（判孤立，不猜测位置）。
 fn disambiguate<T: Clone>(
     candidates: Vec<T>,
@@ -672,26 +761,6 @@ fn disambiguate<T: Clone>(
         return None;
     }
     Some(first.clone())
-}
-
-/// 把消歧结果收敛为重定位结果。
-fn finish_relocation<T: Clone>(
-    candidates: Vec<T>,
-    is_original: impl Fn(&T) -> bool,
-    context: impl Fn(&T) -> (&str, &str),
-    prefix: &str,
-    suffix: &str,
-) -> AnchorRelocation<T> {
-    match disambiguate(candidates, is_original, context, prefix, suffix) {
-        Some(found) => AnchorRelocation {
-            status: RelocationStatus::Located,
-            anchor: Some(found),
-        },
-        None => AnchorRelocation {
-            status: RelocationStatus::Orphaned,
-            anchor: None,
-        },
-    }
 }
 
 /// 0-based 行列号换算为 A1 形式单元格引用（如 row 1 / column 1 → `B2`），
@@ -825,14 +894,21 @@ pub fn relocate_xlsx_anchor(
     };
     let sheet_index = u32::try_from(sheet_index).unwrap_or(u32::MAX);
     let index = SearchIndex::from_document(document);
-    let mut candidates: Vec<XlsxAnchor> = Vec::new();
+    let mut candidates: Vec<CandidateRef<'_>> = Vec::new();
     for entry in index.entries() {
         if entry.page_index != sheet_index {
             continue;
         }
-        let (Some(row), Some(column)) = (entry.row, entry.column) else {
+        let (Some(_), Some(_)) = (entry.row, entry.column) else {
             continue;
         };
+        let remaining = MAX_RELOCATION_CANDIDATES.saturating_sub(candidates.len());
+        let Some(hits) = scan_occurrences(&entry.text, &anchor.quoted_text, remaining) else {
+            return orphaned;
+        };
+        if hits.is_empty() {
+            continue;
+        }
         let locator = StructuredLocator {
             page_index: entry.page_index,
             element_index: entry.element_index,
@@ -842,39 +918,61 @@ pub fn relocate_xlsx_anchor(
             row: entry.row,
             column: entry.column,
         };
-        for start_byte in find_occurrences(&entry.text, &anchor.quoted_text) {
-            let end_byte = start_byte + anchor.quoted_text.len();
-            let core = core_from_bytes(&entry.text, start_byte, end_byte);
-            candidates.push(XlsxAnchor {
+        for hit in hits {
+            candidates.push(CandidateRef {
                 locator: locator.clone(),
-                sheet_name: anchor.sheet_name.clone(),
-                row,
-                column,
-                cell_ref: cell_reference(row, column),
-                start_char: core.start_char,
-                end_char: core.end_char,
-                quoted_text: core.quoted_text,
-                quote_hash: core.quote_hash,
-                prefix: core.prefix,
-                suffix: core.suffix,
-                ext: LocatorExtension {
-                    sheet_name: Some(anchor.sheet_name.clone()),
-                    ..LocatorExtension::default()
-                },
+                text: &entry.text,
+                start_byte: hit.start_byte,
+                end_byte: hit.end_byte,
+                start_char: hit.start_char,
+                end_char: hit.end_char,
             });
         }
     }
-    finish_relocation(
+    match disambiguate(
         candidates,
         |candidate| {
             candidate.locator == anchor.locator
                 && candidate.start_char == anchor.start_char
                 && candidate.end_char == anchor.end_char
         },
-        |candidate| (candidate.prefix.as_str(), candidate.suffix.as_str()),
+        |candidate| context_slices(candidate.text, candidate.start_byte, candidate.end_byte),
         &anchor.prefix,
         &anchor.suffix,
-    )
+    ) {
+        Some(found) => {
+            let row = found.locator.row.unwrap_or(anchor.row);
+            let column = found.locator.column.unwrap_or(anchor.column);
+            let core = core_from_offsets(
+                found.text,
+                found.start_byte,
+                found.end_byte,
+                found.start_char,
+                found.end_char,
+            );
+            AnchorRelocation {
+                status: RelocationStatus::Located,
+                anchor: Some(XlsxAnchor {
+                    locator: found.locator,
+                    sheet_name: anchor.sheet_name.clone(),
+                    row,
+                    column,
+                    cell_ref: cell_reference(row, column),
+                    start_char: core.start_char,
+                    end_char: core.end_char,
+                    quoted_text: core.quoted_text,
+                    quote_hash: core.quote_hash,
+                    prefix: core.prefix,
+                    suffix: core.suffix,
+                    ext: LocatorExtension {
+                        sheet_name: Some(anchor.sheet_name.clone()),
+                        ..LocatorExtension::default()
+                    },
+                }),
+            }
+        }
+        None => orphaned,
+    }
 }
 
 /// PPTX 批注锚点：幻灯片 + 形状内段落定位 + 引用原文双保险。
@@ -964,8 +1062,15 @@ pub fn relocate_pptx_anchor(
         return orphaned;
     }
     let index = SearchIndex::from_document(document);
-    let mut candidates: Vec<PptxAnchor> = Vec::new();
+    let mut candidates: Vec<CandidateRef<'_>> = Vec::new();
     for entry in index.entries() {
+        let remaining = MAX_RELOCATION_CANDIDATES.saturating_sub(candidates.len());
+        let Some(hits) = scan_occurrences(&entry.text, &anchor.quoted_text, remaining) else {
+            return orphaned;
+        };
+        if hits.is_empty() {
+            continue;
+        }
         let locator = StructuredLocator {
             page_index: entry.page_index,
             element_index: entry.element_index,
@@ -975,38 +1080,58 @@ pub fn relocate_pptx_anchor(
             row: entry.row,
             column: entry.column,
         };
-        for start_byte in find_occurrences(&entry.text, &anchor.quoted_text) {
-            let end_byte = start_byte + anchor.quoted_text.len();
-            let core = core_from_bytes(&entry.text, start_byte, end_byte);
-            candidates.push(PptxAnchor {
+        for hit in hits {
+            candidates.push(CandidateRef {
                 locator: locator.clone(),
-                slide_index: entry.page_index,
-                element_index: entry.element_index,
-                paragraph_index: entry.paragraph_index,
-                start_char: core.start_char,
-                end_char: core.end_char,
-                quoted_text: core.quoted_text,
-                quote_hash: core.quote_hash,
-                prefix: core.prefix,
-                suffix: core.suffix,
-                ext: LocatorExtension {
-                    page_index: Some(entry.page_index),
-                    ..LocatorExtension::default()
-                },
+                text: &entry.text,
+                start_byte: hit.start_byte,
+                end_byte: hit.end_byte,
+                start_char: hit.start_char,
+                end_char: hit.end_char,
             });
         }
     }
-    finish_relocation(
+    match disambiguate(
         candidates,
         |candidate| {
             candidate.locator == anchor.locator
                 && candidate.start_char == anchor.start_char
                 && candidate.end_char == anchor.end_char
         },
-        |candidate| (candidate.prefix.as_str(), candidate.suffix.as_str()),
+        |candidate| context_slices(candidate.text, candidate.start_byte, candidate.end_byte),
         &anchor.prefix,
         &anchor.suffix,
-    )
+    ) {
+        Some(found) => {
+            let core = core_from_offsets(
+                found.text,
+                found.start_byte,
+                found.end_byte,
+                found.start_char,
+                found.end_char,
+            );
+            AnchorRelocation {
+                status: RelocationStatus::Located,
+                anchor: Some(PptxAnchor {
+                    slide_index: found.locator.page_index,
+                    element_index: found.locator.element_index,
+                    paragraph_index: found.locator.paragraph_index,
+                    ext: LocatorExtension {
+                        page_index: Some(found.locator.page_index),
+                        ..LocatorExtension::default()
+                    },
+                    locator: found.locator,
+                    start_char: core.start_char,
+                    end_char: core.end_char,
+                    quoted_text: core.quoted_text,
+                    quote_hash: core.quote_hash,
+                    prefix: core.prefix,
+                    suffix: core.suffix,
+                }),
+            }
+        }
+        None => orphaned,
+    }
 }
 
 /// PDF 几何锚点（仅 sidecar 侧）：core 不解析 PDF，本变体只记录页序号与

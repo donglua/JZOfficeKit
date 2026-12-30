@@ -331,3 +331,52 @@ fn relocation_preserves_overlapping_match_position() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn relocation_orphans_when_candidates_exceed_limit() -> TestResult {
+    let repeated = "标".repeat(jz_office_core::annotations::MAX_RELOCATION_CANDIDATES + 5);
+    let doc = parse_doc(&[&repeated])?;
+    let hits = doc.search("标");
+    let locator = StructuredLocator::from(&hits[0]);
+    let anchor = DocxAnchor::capture(&doc, &locator, 0, 1)?;
+    let result = relocate_docx_anchor(&anchor, &doc);
+    assert_eq!(
+        result.status,
+        jz_office_core::annotations::RelocationStatus::Orphaned
+    );
+    assert!(result.anchor.is_none());
+    Ok(())
+}
+
+#[test]
+fn relocation_handles_non_bmp_surrogate_pairs_and_context_window() -> TestResult {
+    // 超过 CONTEXT_CHARS 的前缀 + 代理对字符 😀（UTF-16 占 2 码元）
+    let long_prefix = "前".repeat(40);
+    let text = format!("{long_prefix}😀目标词汇😀后文");
+    let doc = parse_doc(&[&text])?;
+    let hits = doc.search("目标词汇");
+    assert_eq!(hits.len(), 1);
+    let hit = &hits[0];
+    let anchor = DocxAnchor::capture(
+        &doc,
+        &StructuredLocator::from(hit),
+        hit.start_char,
+        hit.end_char,
+    )?;
+    assert_eq!(anchor.prefix.chars().count(), 32);
+    assert!(anchor.prefix.ends_with('😀'));
+    assert_eq!(anchor.start_char, 42);
+    assert_eq!(anchor.end_char, 46);
+
+    let result = relocate_docx_anchor(&anchor, &doc);
+    assert_eq!(
+        result.status,
+        jz_office_core::annotations::RelocationStatus::Located
+    );
+    let relocated = result.anchor.ok_or("relocated anchor missing")?;
+    assert_eq!(relocated.start_char, 42);
+    assert_eq!(relocated.end_char, 46);
+    assert_eq!(relocated.prefix, anchor.prefix);
+    assert_eq!(relocated.suffix, anchor.suffix);
+    Ok(())
+}
