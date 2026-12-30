@@ -816,6 +816,10 @@ public struct OfficeDocument: Codable, Sendable {
 public struct OfficeSearchMatch: Codable, Equatable, Sendable {
     public let pageIndex: Int
     public let elementIndex: Int
+    /// 文本区域（仅 DOCX 存在，取值为 "HEADER" / "BODY" / "FOOTER"，与 core 的 `TextRegion` 序列化一致）
+    public let region: String?
+    /// 区域内块序号（0-based，仅 DOCX 存在，与 `region` 成对出现）
+    public let blockIndex: Int?
     public let paragraphIndex: Int
     public let row: Int?
     public let column: Int?
@@ -826,6 +830,8 @@ public struct OfficeSearchMatch: Codable, Equatable, Sendable {
     public init(
         pageIndex: Int,
         elementIndex: Int,
+        region: String? = nil,
+        blockIndex: Int? = nil,
         paragraphIndex: Int,
         row: Int? = nil,
         column: Int? = nil,
@@ -835,6 +841,8 @@ public struct OfficeSearchMatch: Codable, Equatable, Sendable {
     ) {
         self.pageIndex = pageIndex
         self.elementIndex = elementIndex
+        self.region = region
+        self.blockIndex = blockIndex
         self.paragraphIndex = paragraphIndex
         self.row = row
         self.column = column
