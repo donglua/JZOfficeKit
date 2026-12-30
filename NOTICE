@@ -1,0 +1,20 @@
+JZOfficeKit
+Copyright (c) JZOfficeKit contributors
+
+This product includes software adapted from the oxpage project
+(https://github.com/oxpage/oxpage), used under the Apache License,
+Version 2.0.
+
+    Copyright (c) 2026 oxpage contributors
+    Licensed under MIT OR Apache-2.0; used under the Apache License,
+    Version 2.0.
+
+Adapted portions are identified by a source attribution comment at the
+top of each affected source file. The original oxpage license texts
+(LICENSE-MIT and LICENSE-APACHE) are available from the oxpage project.
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+implied. See the License for the specific language governing
+permissions and limitations under the License.
