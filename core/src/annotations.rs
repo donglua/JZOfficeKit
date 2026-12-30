@@ -302,8 +302,8 @@ impl AnnotationSidecar {
         let migrated = migrate_to_current(value)?;
         let sidecar: Self = serde_json::from_value(migrated)?;
         for annotation in &sidecar.annotations {
-            if let Some(Anchor::Pdf(pdf)) = &annotation.anchor {
-                pdf.validate()?;
+            if let Some(anchor) = &annotation.anchor {
+                validate_anchor(anchor)?;
             }
         }
         Ok(sidecar)
@@ -493,7 +493,16 @@ pub fn relocate_docx_anchor(anchor: &DocxAnchor, document: &Document) -> Relocat
         status: RelocationStatus::Orphaned,
         anchor: None,
     };
-    if !matches!(document.kind, Kind::DOCX) || anchor.quoted_text.is_empty() {
+    if !matches!(document.kind, Kind::DOCX)
+        || validate_text_anchor(
+            "docx",
+            anchor.start_char,
+            anchor.end_char,
+            &anchor.quoted_text,
+            &anchor.quote_hash,
+        )
+        .is_err()
+    {
         return orphaned;
     }
     let index = SearchIndex::from_document(document);
@@ -545,12 +554,13 @@ pub fn relocate_docx_anchor(anchor: &DocxAnchor, document: &Document) -> Relocat
         Some(found) => Relocation {
             status: RelocationStatus::Located,
             anchor: Some(build_anchor_with_offsets(
-                found.locator,
+                found.locator.clone(),
                 found.text,
                 found.start_byte,
                 found.end_byte,
                 found.start_char,
                 found.end_char,
+                preserve_ext_for_docx(&anchor.ext, anchor.locator.region, found.locator.region),
             )),
         },
         None => orphaned,
@@ -604,6 +614,7 @@ fn build_anchor_with_offsets(
     end_byte: usize,
     start_char: u32,
     end_char: u32,
+    ext: LocatorExtension,
 ) -> DocxAnchor {
     let core = core_from_offsets(paragraph_text, start_byte, end_byte, start_char, end_char);
     DocxAnchor {
@@ -614,8 +625,74 @@ fn build_anchor_with_offsets(
         quoted_text: core.quoted_text,
         prefix: core.prefix,
         suffix: core.suffix,
-        ext: LocatorExtension::default(),
+        ext,
     }
+}
+
+/// 校验文本锚点不变量：引用非空、区间正向、指纹与引用原文一致。
+fn validate_text_anchor(
+    format: &str,
+    start_char: u32,
+    end_char: u32,
+    quoted_text: &str,
+    quote_hash: &str,
+) -> Result<()> {
+    if quoted_text.is_empty() {
+        return Err(Error::InvalidAnnotation(format!(
+            "{format} anchor quoted_text must not be empty"
+        )));
+    }
+    if end_char <= start_char {
+        return Err(Error::InvalidAnnotation(format!(
+            "{format} anchor range is empty or reversed: {start_char}..{end_char}"
+        )));
+    }
+    let expected = quote_fingerprint(quoted_text);
+    if quote_hash != expected {
+        return Err(Error::InvalidAnnotation(format!(
+            "{format} anchor quote_hash mismatch: expected {expected}, got {quote_hash}"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_anchor(anchor: &Anchor) -> Result<()> {
+    match anchor {
+        Anchor::Docx(docx) => validate_text_anchor(
+            "docx",
+            docx.start_char,
+            docx.end_char,
+            &docx.quoted_text,
+            &docx.quote_hash,
+        ),
+        Anchor::Xlsx(xlsx) => validate_text_anchor(
+            "xlsx",
+            xlsx.start_char,
+            xlsx.end_char,
+            &xlsx.quoted_text,
+            &xlsx.quote_hash,
+        ),
+        Anchor::Pptx(pptx) => validate_text_anchor(
+            "pptx",
+            pptx.start_char,
+            pptx.end_char,
+            &pptx.quoted_text,
+            &pptx.quote_hash,
+        ),
+        Anchor::Pdf(pdf) => pdf.validate(),
+    }
+}
+
+fn preserve_ext_for_docx(
+    ext: &LocatorExtension,
+    old_region: Option<AnchorRegion>,
+    new_region: Option<AnchorRegion>,
+) -> LocatorExtension {
+    let mut preserved = ext.clone();
+    if old_region != new_region {
+        preserved.part_uri = None;
+    }
+    preserved
 }
 
 /// FNV-1a 64 位指纹（十六进制）。仅作片段完整性核对，不作安全用途。
@@ -941,7 +1018,16 @@ pub fn relocate_xlsx_anchor(
         status: RelocationStatus::Orphaned,
         anchor: None,
     };
-    if !matches!(document.kind, Kind::XLSX) || anchor.quoted_text.is_empty() {
+    if !matches!(document.kind, Kind::XLSX)
+        || validate_text_anchor(
+            "xlsx",
+            anchor.start_char,
+            anchor.end_char,
+            &anchor.quoted_text,
+            &anchor.quote_hash,
+        )
+        .is_err()
+    {
         return orphaned;
     }
     let Some(sheet_index) = document
@@ -1025,7 +1111,7 @@ pub fn relocate_xlsx_anchor(
                     suffix: core.suffix,
                     ext: LocatorExtension {
                         sheet_name: Some(anchor.sheet_name.clone()),
-                        ..LocatorExtension::default()
+                        ..anchor.ext.clone()
                     },
                 }),
             }
@@ -1117,7 +1203,16 @@ pub fn relocate_pptx_anchor(
         status: RelocationStatus::Orphaned,
         anchor: None,
     };
-    if !matches!(document.kind, Kind::PPTX) || anchor.quoted_text.is_empty() {
+    if !matches!(document.kind, Kind::PPTX)
+        || validate_text_anchor(
+            "pptx",
+            anchor.start_char,
+            anchor.end_char,
+            &anchor.quoted_text,
+            &anchor.quote_hash,
+        )
+        .is_err()
+    {
         return orphaned;
     }
     let index = SearchIndex::from_document(document);
@@ -1169,16 +1264,18 @@ pub fn relocate_pptx_anchor(
                 found.start_char,
                 found.end_char,
             );
+            let mut ext = anchor.ext.clone();
+            if found.locator.page_index != anchor.slide_index {
+                ext.part_uri = None;
+            }
+            ext.page_index = Some(found.locator.page_index);
             AnchorRelocation {
                 status: RelocationStatus::Located,
                 anchor: Some(PptxAnchor {
                     slide_index: found.locator.page_index,
                     element_index: found.locator.element_index,
                     paragraph_index: found.locator.paragraph_index,
-                    ext: LocatorExtension {
-                        page_index: Some(found.locator.page_index),
-                        ..LocatorExtension::default()
-                    },
+                    ext,
                     locator: found.locator,
                     start_char: core.start_char,
                     end_char: core.end_char,
@@ -1293,8 +1390,8 @@ impl AnnotationSidecar {
                 annotation.id
             )));
         }
-        if let Some(Anchor::Pdf(pdf)) = &annotation.anchor {
-            pdf.validate()?;
+        if let Some(anchor) = &annotation.anchor {
+            validate_anchor(anchor)?;
         }
         self.annotations.push(annotation);
         Ok(())

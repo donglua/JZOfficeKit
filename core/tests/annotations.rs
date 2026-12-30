@@ -171,7 +171,7 @@ fn migration_from_v0_upgrades_without_data_loss() -> TestResult {
             "start_char": 5,
             "end_char": 16,
             "quoted_text": "营收同比增长百分之二十",
-            "quote_hash": "0123456789abcdef",
+            "quote_hash": "32dc90986c1410d0",
             "prefix": "目标段落：",
             "suffix": "，超出预期。"
           }
@@ -415,5 +415,58 @@ fn relocation_handles_non_bmp_surrogate_pairs_and_context_window() -> TestResult
     assert_eq!(relocated.end_char, 46);
     assert_eq!(relocated.prefix, anchor.prefix);
     assert_eq!(relocated.suffix, anchor.suffix);
+    Ok(())
+}
+
+#[test]
+fn relocation_validates_quote_hash_and_preserves_ext() -> TestResult {
+    let before = parse_doc(&[P1, P2, P3])?;
+    let mut anchor = capture_quote_anchor(&before)?;
+    anchor.ext.part_uri = Some("word/document.xml".to_string());
+
+    // 同区域重定位应保留 ext.part_uri
+    let after = parse_doc(&[P1, "前插段落", P2, P3])?;
+    let located = relocate_docx_anchor(&anchor, &after);
+    assert_eq!(
+        located.status,
+        jz_office_core::annotations::RelocationStatus::Located
+    );
+    assert_eq!(
+        located
+            .anchor
+            .ok_or("anchor missing")?
+            .ext
+            .part_uri
+            .as_deref(),
+        Some("word/document.xml")
+    );
+
+    // 坏 quote_hash / 倒置区间：重定位判孤立，from_json 拒绝载入。
+    let mut bad_hash = anchor.clone();
+    bad_hash.quote_hash = "0000000000000000".to_string();
+    assert_eq!(
+        relocate_docx_anchor(&bad_hash, &before).status,
+        jz_office_core::annotations::RelocationStatus::Orphaned
+    );
+    let mut sidecar = AnnotationSidecar::new(Some("report.docx".to_string()));
+    sidecar.add(sample_annotation(bad_hash));
+    assert!(matches!(
+        AnnotationSidecar::from_json(&sidecar.to_json()?),
+        Err(Error::InvalidAnnotation(_))
+    ));
+
+    let mut reversed = anchor;
+    reversed.start_char = 10;
+    reversed.end_char = 5;
+    assert_eq!(
+        relocate_docx_anchor(&reversed, &before).status,
+        jz_office_core::annotations::RelocationStatus::Orphaned
+    );
+    let mut sidecar_rev = AnnotationSidecar::new(Some("report.docx".to_string()));
+    sidecar_rev.add(sample_annotation(reversed));
+    assert!(matches!(
+        AnnotationSidecar::from_json(&sidecar_rev.to_json()?),
+        Err(Error::InvalidAnnotation(_))
+    ));
     Ok(())
 }
