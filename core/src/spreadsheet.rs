@@ -183,6 +183,49 @@ pub struct Cell {
     /// 单元格超链接目标（外部白名单 URL 或 `#sheet:` 内部跳转），为空时不序列化
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// 解析期保留的原始数值：数值格为 `<v>` 原值、公式格为缓存值、日期格为序列号、
+    /// 布尔格为 1/0；文本格为 None。仅供条件格式等解析期求值使用，不进入跨语言协议。
+    #[serde(skip_serializing)]
+    pub value: Option<f64>,
+    /// 条件格式求值结果（kit 侧求值、宿主只负责绘制），未命中时不序列化
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cf: Option<CellCf>,
+}
+
+/// 条件格式在一格上的求值结果：填充/字体色覆盖、数据条与图标档位，均为宿主绘制所需的最小集
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CellCf {
+    /// colorScale 插值结果或 dxf 命中的填充色（ARGB），宿主绘制时优先于样式填充
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill: Option<u32>,
+    /// dxf 命中的字体色（ARGB）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_color: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_bar: Option<DataBar>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<CfIcon>,
+}
+
+/// 数据条求值结果：条宽比例、零轴位置（0-1）、是否负向、条色与是否显示数值
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataBar {
+    pub fraction: f32,
+    pub axis: f32,
+    pub negative: bool,
+    pub color: u32,
+    pub show_value: bool,
+}
+
+/// 图标集求值结果：图标集名透传 + 档位索引（0 为最低档），图标资源由宿主按集名提供
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CfIcon {
+    pub set: String,
+    pub index: u32,
+    pub show_value: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]

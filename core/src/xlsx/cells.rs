@@ -58,18 +58,25 @@ impl Workbook {
                     .clone();
             }
             "b" => {
-                cell.text = match raw {
-                    "1" => "TRUE",
-                    "0" => "FALSE",
+                // 布尔格内部值统一为 1/0，供条件格式统计口径与数值格一致
+                cell.value = match raw {
+                    "1" => Some(1.0),
+                    "0" => Some(0.0),
                     _ => return Err(Error::Invalid("Invalid XLSX boolean cell")),
-                }
-                .to_owned();
+                };
+                cell.text = if raw == "1" { "TRUE" } else { "FALSE" }.to_owned();
             }
-            "str" | "e" => cell.text = raw.to_owned(),
+            "str" | "e" => {
+                // 公式字符串缓存若本身是数字文本则保留为内部值；错误格解析失败自然为 None
+                cell.value = raw.parse::<f64>().ok().filter(|v| v.is_finite());
+                cell.text = raw.to_owned();
+            }
             "d" => {
                 // ISO 8601 日期单元格：先换算为工作表基准日序列号，再按单元格样式渲染。
                 // 未指定格式时按是否含时间选择默认模板，使其与序列号日期一致地右对齐。
                 if let Some((serial, has_time)) = super::dates::iso_to_serial(raw, self.date1904) {
+                    // 日期格内部值统一为工作表基准日序列号（serial 为序列号的文本形式）
+                    cell.value = serial.parse::<f64>().ok().filter(|v: &f64| v.is_finite());
                     let index = usize::try_from(cell.style)
                         .map_err(|_| Error::Invalid("Invalid style index"))?;
                     let code = self.styles[index].format.as_deref();
@@ -100,9 +107,12 @@ impl Workbook {
             }
             "" | "n" => {
                 if !raw.is_empty() {
-                    if !raw.parse::<f64>().is_ok_and(f64::is_finite) {
+                    let parsed = raw.parse::<f64>().ok().filter(|v: &f64| v.is_finite());
+                    if parsed.is_none() {
                         return Err(Error::Invalid("Invalid XLSX numeric cell"));
                     }
+                    // 数值格保留 <v> 原值、公式格保留缓存值，供解析期条件格式求值（不重算公式）
+                    cell.value = parsed;
                     cell.numeric = true;
                     let index = usize::try_from(cell.style)
                         .map_err(|_| Error::Invalid("Invalid style index"))?;

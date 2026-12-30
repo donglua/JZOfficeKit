@@ -1,4 +1,4 @@
-pub use crate::spreadsheet::{Cell, CellRange, CellStyle, Sheet};
+pub use crate::spreadsheet::{Cell, CellCf, CellRange, CellStyle, CfIcon, DataBar, Sheet};
 use serde::Serialize;
 
 /// 当前跨语言模型版本，需与 Android `DocumentDecoder` 及鸿蒙 `NativeCore` / `OfficeModel` 的校验值同步

@@ -470,6 +470,8 @@ fn build_sheet(
                 style,
                 numeric,
                 link: None,
+                value: None,
+                cf: None,
             });
         }
 

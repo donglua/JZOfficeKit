@@ -110,6 +110,8 @@ pub(super) fn parse(
                     style,
                     numeric: false,
                     link: None,
+                    value: None,
+                    cf: None,
                 };
                 sheet.cells.push(workbook.cell(node, cell, document)?);
             }

@@ -825,6 +825,8 @@ mod tests {
                 style: 0,
                 numeric: false,
                 link: None,
+                value: None,
+                cf: None,
             }],
             merges: Vec::new(),
             elements: Vec::new(),
@@ -851,6 +853,8 @@ mod tests {
                 style: 0,
                 numeric: false,
                 link: None,
+                value: None,
+                cf: None,
             }],
             merges: Vec::new(),
             elements: Vec::new(),
@@ -887,6 +891,8 @@ mod tests {
                     style: 0,
                     numeric: false,
                     link: None,
+                    value: None,
+                    cf: None,
                 },
                 Cell {
                     row: 0,
@@ -895,6 +901,8 @@ mod tests {
                     style: 0,
                     numeric: false,
                     link: None,
+                    value: None,
+                    cf: None,
                 },
                 Cell {
                     row: 1,
@@ -903,6 +911,8 @@ mod tests {
                     style: 0,
                     numeric: false,
                     link: None,
+                    value: None,
+                    cf: None,
                 },
                 Cell {
                     row: 2,
@@ -911,6 +921,8 @@ mod tests {
                     style: 0,
                     numeric: false,
                     link: None,
+                    value: None,
+                    cf: None,
                 },
             ],
             merges: vec![CellRange {
