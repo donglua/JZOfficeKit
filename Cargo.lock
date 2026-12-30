@@ -275,7 +275,7 @@ dependencies = [
 
 [[package]]
 name = "jz-office-android"
-version = "0.23.0"
+version = "0.23.1"
 dependencies = [
  "jni",
  "jz-office-core",
@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "jz-office-core"
-version = "0.23.0"
+version = "0.23.1"
 dependencies = [
  "flate2",
  "roxmltree",
@@ -295,14 +295,14 @@ dependencies = [
 
 [[package]]
 name = "jz-office-macos"
-version = "0.23.0"
+version = "0.23.1"
 dependencies = [
  "jz-office-core",
 ]
 
 [[package]]
 name = "jz-office-ohos"
-version = "0.23.0"
+version = "0.23.1"
 dependencies = [
  "jz-office-core",
  "napi-build-ohos",

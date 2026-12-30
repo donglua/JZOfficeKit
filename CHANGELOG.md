@@ -1,5 +1,14 @@
 # 更新日志
 
+## 0.23.1
+
+发布页面：[v0.23.1 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.23.1)。
+
+### 修复（`viewer-macos`）
+
+- **横向滚动条按需开启**：预览的横向滚动改为仅在页面按当前缩放宽度超出可视宽度时启用，去掉页面未超宽时底部常驻的横向滚动条；XLSX 保持双向滚动不变。
+- **滚动页码发布时机**：画布的滚动页码检测改为合并连续结果、延后到下一轮主队列再发布当前页状态，修复同步发布在 macOS 26+ 约束更新阶段触发的崩溃（OfficePeek 0.11.0 已复现）。
+
 ## 0.23.0
 
 发布页面：[v0.23.0 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.23.0)。
