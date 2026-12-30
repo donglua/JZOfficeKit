@@ -143,6 +143,9 @@ pub struct LocatorExtension {
     /// 几何矩形 `[x, y, width, height]`（point，几何锚预留）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rect: Option<[f32; 4]>,
+    /// 几何矩形数组（pdf 锚点预留，与 [`PdfAnchor::rects`] 同值）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rects: Option<Vec<[f32; 4]>>,
 }
 
 impl LocatorExtension {
@@ -151,6 +154,7 @@ impl LocatorExtension {
             && self.sheet_name.is_none()
             && self.page_index.is_none()
             && self.rect.is_none()
+            && self.rects.is_none()
     }
 }
 
@@ -1357,31 +1361,83 @@ pub fn relocate_pptx_anchor(
     }
 }
 
+/// PDF 锚点的坐标空间自述固定值：PDF 规范的用户空间（未旋转口径）。
+pub const PDF_COORD_SPACE: &str = "pdf_user_space_unrotated";
+/// PDF 锚点的坐标原点自述固定值：左下原点。
+pub const PDF_COORD_ORIGIN: &str = "lower_left";
+/// PDF 锚点的单位自述固定值：pt。
+pub const PDF_COORD_UNIT: &str = "pt";
+
+/// PDF 批注原文片段的最大保留字符数，超出部分在构建时截断。
+pub const MAX_PDF_QUOTE_CHARS: usize = 128;
+
+fn default_pdf_coord_space() -> String {
+    PDF_COORD_SPACE.to_string()
+}
+
+fn default_pdf_coord_origin() -> String {
+    PDF_COORD_ORIGIN.to_string()
+}
+
+fn default_pdf_coord_unit() -> String {
+    PDF_COORD_UNIT.to_string()
+}
+
 /// PDF 几何锚点（仅 sidecar 侧）：core 不解析 PDF，本变体只记录页序号与
-/// 几何矩形，供查看器层（如平台 PDF 渲染侧）以同一 sidecar 格式保存
-/// PDF 批注。core 只负责序列化 / 反序列化与字段校验，不做重定位——
-/// 没有文本层就无从按引用原文搜索，查看器层不得假设 core 能重定位它。
+/// 几何矩形，供查看器层以同一 sidecar 格式保存 PDF 批注。core 只负责
+/// 序列化 / 反序列化与字段校验，不做重定位——没有文本层就无从按引用
+/// 原文搜索，查看器层不得假设 core 能重定位它。
+///
+/// 坐标口径（2026-12-30 定版，首批 PDF 批注数据落盘前定死）：存 PDF
+/// 规范的用户空间坐标——未旋转、左下原点、单位 pt，不存任何渲染框架
+/// 的页面坐标原值，框架侧负责在读写时换算。多行选区逐行一个矩形存入
+/// [`PdfAnchor::rects`]，不存并集矩形。基准框口径（MediaBox 绝对坐标 /
+/// CropBox 相对）尚未定死：[`PdfAnchor::base_box`] 只预留位置、当前不
+/// 校验，待门测试实测后另行定死并收紧校验。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PdfAnchor {
     /// PDF 页序号（0-based）。
     pub page_index: u32,
-    /// 几何矩形 `[x, y, width, height]`（point，页面坐标；
-    /// 原点与轴向由查看器层定义，core 只校验数值合法性）。
-    pub rect: [f32; 4],
-    /// 结构化定位预留扩展；本变体填充 `page_index` 与 `rect`，与本体同值。
+    /// 几何矩形数组，每项为 `[x, y, width, height]`（PDF 用户空间，
+    /// 未旋转、左下原点、单位 pt）；多行选区逐行一项，至少一项。
+    pub rects: Vec<[f32; 4]>,
+    /// 选区原文片段（构建时截断至 [`MAX_PDF_QUOTE_CHARS`] 个字符），
+    /// 只作校验指纹，不作定位真源——定位只认页序号与矩形。
+    #[serde(default)]
+    pub quote: String,
+    /// 坐标空间自述：固定为 [`PDF_COORD_SPACE`]，校验时不接受其它值。
+    #[serde(default = "default_pdf_coord_space")]
+    pub coord_space: String,
+    /// 坐标原点自述：固定为 [`PDF_COORD_ORIGIN`]。
+    #[serde(default = "default_pdf_coord_origin")]
+    pub origin: String,
+    /// 单位自述：固定为 [`PDF_COORD_UNIT`]。
+    #[serde(default = "default_pdf_coord_unit")]
+    pub unit: String,
+    /// 基准框口径自述（MediaBox / CropBox）：口径未定死前只预留，
+    /// 当前不校验、查看器层可不填。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_box: Option<String>,
+    /// 结构化定位预留扩展；本变体填充 `page_index` 与 `rects`，与本体同值。
     #[serde(default, skip_serializing_if = "LocatorExtension::is_empty")]
     pub ext: LocatorExtension,
 }
 
 impl PdfAnchor {
-    /// 构建并校验几何锚点：矩形四值必须有限，宽高必须为正。
-    pub fn new(page_index: u32, rect: [f32; 4]) -> Result<Self> {
+    /// 构建并校验几何锚点：`quote` 截断至 [`MAX_PDF_QUOTE_CHARS`] 个
+    /// 字符，坐标自述字段填固定值，矩形数组至少一项且每项合法。
+    pub fn new(page_index: u32, rects: Vec<[f32; 4]>, quote: &str) -> Result<Self> {
         let anchor = Self {
             page_index,
-            rect,
+            rects: rects.clone(),
+            quote: quote.chars().take(MAX_PDF_QUOTE_CHARS).collect(),
+            coord_space: default_pdf_coord_space(),
+            origin: default_pdf_coord_origin(),
+            unit: default_pdf_coord_unit(),
+            base_box: None,
             ext: LocatorExtension {
                 page_index: Some(page_index),
-                rect: Some(rect),
+                rects: Some(rects),
                 ..LocatorExtension::default()
             },
         };
@@ -1389,20 +1445,50 @@ impl PdfAnchor {
         Ok(anchor)
     }
 
-    /// 校验锚点字段：矩形数值有限、宽高为正，且预留扩展（若存在）
-    /// 与本体页序号 / 矩形一致，不允许两处口径漂移。
+    /// 校验锚点字段：矩形数组非空、每项数值有限且宽高为正，原文片段
+    /// 不超过截断上限，坐标自述为固定口径，且预留扩展（若存在）与本体
+    /// 页序号 / 矩形数组一致，不允许两处口径漂移。`base_box` 口径未
+    /// 定死，当前不校验。
     pub fn validate(&self) -> Result<()> {
-        let [x, y, width, height] = self.rect;
-        if ![x, y, width, height].iter().all(|value| value.is_finite()) {
+        if self.rects.is_empty() {
+            return Err(Error::InvalidAnnotation(
+                "pdf anchor rects must not be empty".to_string(),
+            ));
+        }
+        for rect in &self.rects {
+            let [x, y, width, height] = *rect;
+            if ![x, y, width, height].iter().all(|value| value.is_finite()) {
+                return Err(Error::InvalidAnnotation(format!(
+                    "pdf anchor rect must be finite: {rect:?}"
+                )));
+            }
+            if width <= 0.0 || height <= 0.0 {
+                return Err(Error::InvalidAnnotation(format!(
+                    "pdf anchor rect width/height must be positive: {rect:?}"
+                )));
+            }
+        }
+        if self.quote.chars().count() > MAX_PDF_QUOTE_CHARS {
             return Err(Error::InvalidAnnotation(format!(
-                "pdf anchor rect must be finite: {:?}",
-                self.rect
+                "pdf anchor quote exceeds {MAX_PDF_QUOTE_CHARS} chars and must be truncated"
             )));
         }
-        if width <= 0.0 || height <= 0.0 {
+        if self.coord_space != PDF_COORD_SPACE {
             return Err(Error::InvalidAnnotation(format!(
-                "pdf anchor rect width/height must be positive: {:?}",
-                self.rect
+                "pdf anchor coord_space must be {PDF_COORD_SPACE}: {}",
+                self.coord_space
+            )));
+        }
+        if self.origin != PDF_COORD_ORIGIN {
+            return Err(Error::InvalidAnnotation(format!(
+                "pdf anchor origin must be {PDF_COORD_ORIGIN}: {}",
+                self.origin
+            )));
+        }
+        if self.unit != PDF_COORD_UNIT {
+            return Err(Error::InvalidAnnotation(format!(
+                "pdf anchor unit must be {PDF_COORD_UNIT}: {}",
+                self.unit
             )));
         }
         if let Some(page_index) = self.ext.page_index {
@@ -1412,10 +1498,17 @@ impl PdfAnchor {
                 ));
             }
         }
-        if let Some(rect) = self.ext.rect {
-            if rect != self.rect {
+        if let Some(rects) = &self.ext.rects {
+            if *rects != self.rects {
                 return Err(Error::InvalidAnnotation(
-                    "pdf anchor ext.rect disagrees with rect".to_string(),
+                    "pdf anchor ext.rects disagrees with rects".to_string(),
+                ));
+            }
+        }
+        if let Some(rect) = self.ext.rect {
+            if self.rects.first() != Some(&rect) {
+                return Err(Error::InvalidAnnotation(
+                    "pdf anchor ext.rect disagrees with rects[0]".to_string(),
                 ));
             }
         }

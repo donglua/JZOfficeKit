@@ -319,9 +319,17 @@ fn pptx_relocation_orphans_when_ambiguous() -> TestResult {
 
 #[test]
 fn pdf_anchor_round_trip() -> TestResult {
-    let pdf = PdfAnchor::new(2, [10.0, 20.0, 100.0, 50.0])?;
+    // 多行选区逐行一个矩形，不存并集。
+    let rects = vec![[10.0, 20.0, 100.0, 50.0], [10.0, 80.0, 60.0, 50.0]];
+    let pdf = PdfAnchor::new(2, rects.clone(), "选区原文片段")?;
+    assert_eq!(pdf.rects, rects);
+    assert_eq!(pdf.quote, "选区原文片段");
+    assert_eq!(pdf.coord_space, "pdf_user_space_unrotated");
+    assert_eq!(pdf.origin, "lower_left");
+    assert_eq!(pdf.unit, "pt");
+    assert_eq!(pdf.base_box, None);
     assert_eq!(pdf.ext.page_index, Some(2));
-    assert_eq!(pdf.ext.rect, Some([10.0, 20.0, 100.0, 50.0]));
+    assert_eq!(pdf.ext.rects, Some(rects));
 
     let mut sidecar = AnnotationSidecar::new(Some("scan.pdf".to_string()));
     let mut item = sample_annotation("ann-pdf");
@@ -332,6 +340,11 @@ fn pdf_anchor_round_trip() -> TestResult {
         json.contains("\"pdf\""),
         "sidecar json must tag the pdf variant"
     );
+    assert!(json.contains("\"rects\""), "json: {json}");
+    assert!(
+        json.contains("\"coord_space\": \"pdf_user_space_unrotated\""),
+        "json: {json}"
+    );
     let restored = AnnotationSidecar::from_json(&json)?;
     assert_eq!(restored, sidecar);
     Ok(())
@@ -339,19 +352,33 @@ fn pdf_anchor_round_trip() -> TestResult {
 
 #[test]
 fn pdf_anchor_validation_rejects_bad_rect() -> TestResult {
-    // 宽高非正、非有限值在构建时直接报错。
+    // 矩形数组为空、宽高非正、非有限值在构建时直接报错。
     assert!(matches!(
-        PdfAnchor::new(0, [0.0, 0.0, 0.0, 10.0]),
+        PdfAnchor::new(0, vec![], ""),
         Err(Error::InvalidAnnotation(_))
     ));
     assert!(matches!(
-        PdfAnchor::new(0, [0.0, 0.0, f32::NAN, 10.0]),
+        PdfAnchor::new(0, vec![[0.0, 0.0, 0.0, 10.0]], ""),
+        Err(Error::InvalidAnnotation(_))
+    ));
+    assert!(matches!(
+        PdfAnchor::new(0, vec![[0.0, 0.0, f32::NAN, 10.0]], ""),
+        Err(Error::InvalidAnnotation(_))
+    ));
+    // 第二个矩形非法同样报错，不因第一个合法而放行。
+    assert!(matches!(
+        PdfAnchor::new(0, vec![[0.0, 0.0, 10.0, 10.0], [0.0, 0.0, -1.0, 10.0]], ""),
         Err(Error::InvalidAnnotation(_))
     ));
     // ext 与本体口径漂移时 validate 报错，insert 也会拦下。
     let drifted = PdfAnchor {
         page_index: 0,
-        rect: [0.0, 0.0, 10.0, 10.0],
+        rects: vec![[0.0, 0.0, 10.0, 10.0]],
+        quote: String::new(),
+        coord_space: jz_office_core::annotations::PDF_COORD_SPACE.to_string(),
+        origin: jz_office_core::annotations::PDF_COORD_ORIGIN.to_string(),
+        unit: jz_office_core::annotations::PDF_COORD_UNIT.to_string(),
+        base_box: None,
         ext: jz_office_core::annotations::LocatorExtension {
             page_index: Some(9),
             ..Default::default()
@@ -372,6 +399,32 @@ fn pdf_anchor_validation_rejects_bad_rect() -> TestResult {
 }
 
 #[test]
+fn pdf_anchor_quote_truncation_and_coord_space_validation() -> TestResult {
+    // 构建时截断到上限；手写超长 quote 与非固定坐标自述在校验时报错。
+    let long_quote = "原".repeat(jz_office_core::annotations::MAX_PDF_QUOTE_CHARS + 10);
+    let pdf = PdfAnchor::new(0, vec![[0.0, 0.0, 10.0, 10.0]], &long_quote)?;
+    assert_eq!(
+        pdf.quote.chars().count(),
+        jz_office_core::annotations::MAX_PDF_QUOTE_CHARS
+    );
+
+    let mut untruncated = pdf.clone();
+    untruncated.quote = long_quote;
+    assert!(matches!(
+        untruncated.validate(),
+        Err(Error::InvalidAnnotation(_))
+    ));
+
+    let mut wrong_space = pdf;
+    wrong_space.coord_space = "pdfkit_page_space".to_string();
+    assert!(matches!(
+        wrong_space.validate(),
+        Err(Error::InvalidAnnotation(_))
+    ));
+    Ok(())
+}
+
+#[test]
 fn pdf_anchor_from_json_and_load_path_reject_invalid_rect_and_ext() -> TestResult {
     let zero_width = r#"{
       "schema_version": 1,
@@ -385,7 +438,7 @@ fn pdf_anchor_from_json_and_load_path_reject_invalid_rect_and_ext() -> TestResul
         "anchor": {
           "format": "pdf",
           "page_index": 0,
-          "rect": [0.0, 0.0, 0.0, 1.0]
+          "rects": [[0.0, 0.0, 0.0, 1.0]]
         }
       }]
     }"#;
@@ -406,13 +459,38 @@ fn pdf_anchor_from_json_and_load_path_reject_invalid_rect_and_ext() -> TestResul
         "anchor": {
           "format": "pdf",
           "page_index": 1,
-          "rect": [0.0, 0.0, 10.0, 10.0],
+          "rects": [[0.0, 0.0, 10.0, 10.0]],
           "ext": { "page_index": 9 }
         }
       }]
     }"#;
     assert!(matches!(
         AnnotationSidecar::from_json(drifted_ext),
+        Err(Error::InvalidAnnotation(_))
+    ));
+
+    // 坐标自述不是固定口径时加载期校验同样拒绝。
+    let wrong_coord_space = r#"{
+      "schema_version": 1,
+      "annotations": [{
+        "id": "bad-pdf-3",
+        "author": "reviewer",
+        "created_at": "2026-12-29T10:00:00+08:00",
+        "modified_at": "2026-12-29T10:00:00+08:00",
+        "kind": "comment",
+        "body": "bad",
+        "anchor": {
+          "format": "pdf",
+          "page_index": 0,
+          "rects": [[0.0, 0.0, 10.0, 10.0]],
+          "coord_space": "pdfkit_page_space",
+          "origin": "lower_left",
+          "unit": "pt"
+        }
+      }]
+    }"#;
+    assert!(matches!(
+        AnnotationSidecar::from_json(wrong_coord_space),
         Err(Error::InvalidAnnotation(_))
     ));
 
@@ -572,7 +650,11 @@ fn sample_reply() -> Reply {
 
 fn pdf_annotation(id: &str) -> TestResult<Annotation> {
     let mut item = sample_annotation(id);
-    item.anchor = Some(Anchor::Pdf(PdfAnchor::new(2, [10.0, 20.0, 100.0, 50.0])?));
+    item.anchor = Some(Anchor::Pdf(PdfAnchor::new(
+        2,
+        vec![[10.0, 20.0, 100.0, 50.0]],
+        "选区原文",
+    )?));
     Ok(item)
 }
 
@@ -602,7 +684,7 @@ fn sidecar_relocate_mixed_variants_against_xlsx() -> TestResult {
     match results[1].anchor.as_ref().ok_or("pdf anchor missing")? {
         Anchor::Pdf(anchor) => {
             assert_eq!(anchor.page_index, 2);
-            assert_eq!(anchor.rect, [10.0, 20.0, 100.0, 50.0]);
+            assert_eq!(anchor.rects, vec![[10.0, 20.0, 100.0, 50.0]]);
         }
         other => panic!("expected pdf anchor, got {other:?}"),
     }

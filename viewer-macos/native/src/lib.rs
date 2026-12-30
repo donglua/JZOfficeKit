@@ -524,34 +524,37 @@ pub unsafe extern "C" fn jz_office_annotation_capture_pptx(
     })
 }
 
-/// 构造并校验 PDF 几何锚点，返回锚点 JSON。矩形以 `double` 传入、按
-/// core 的 `f32` 口径存储；四值必须有限且宽高为正，否则返回错误。
-/// 本函数不解析任何文档。
+/// 构造并校验 PDF 几何锚点，返回锚点 JSON。矩形数组以 JSON 传入
+/// （`[[x, y, width, height], ...]`，PDF 规范用户空间：未旋转、左下
+/// 原点、单位 pt，多行选区逐行一项），`quote_utf8` 为选区原文片段
+/// （core 内截断，只作校验指纹）；矩形至少一项、每项数值有限且宽高
+/// 为正，否则返回错误。本函数不解析任何文档。
 ///
 /// # Safety
-/// 本函数不接收指针，无额外安全要求；返回值中的 `data` 或 `error`
-/// 必须通过 `jz_office_free_string` 释放。
+/// 两个字符串参数必须为有效的以 `\0` 结尾的 C 字符串指针；
+/// 返回值中的 `data` 或 `error` 必须通过 `jz_office_free_string` 释放。
 #[no_mangle]
-pub extern "C" fn jz_office_annotation_pdf_anchor(
+pub unsafe extern "C" fn jz_office_annotation_pdf_anchor(
     page_index: u32,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
+    rects_json_utf8: *const c_char,
+    quote_utf8: *const c_char,
 ) -> JZStringResult {
     annotation_string_result("Annotation PDF anchor panicked", || {
+        // SAFETY: 委托 c_str_to_string 检查空指针并按 C 字符串解析。
+        let rects_str = unsafe { c_str_to_string(rects_json_utf8)? };
+        // SAFETY: 委托 c_str_to_string 检查空指针并按 C 字符串解析。
+        let quote_str = unsafe { c_str_to_string(quote_utf8)? };
         #[cfg(feature = "annotations")]
         {
-            let anchor = jz_office_core::PdfAnchor::new(
-                page_index,
-                [x as f32, y as f32, width as f32, height as f32],
-            )
-            .map_err(|e| e.to_string())?;
+            let rects: Vec<[f32; 4]> =
+                serde_json::from_str(&rects_str).map_err(|e| e.to_string())?;
+            let anchor = jz_office_core::PdfAnchor::new(page_index, rects, &quote_str)
+                .map_err(|e| e.to_string())?;
             serde_json::to_string(&jz_office_core::Anchor::Pdf(anchor)).map_err(|e| e.to_string())
         }
         #[cfg(not(feature = "annotations"))]
         {
-            let _ = (page_index, x, y, width, height);
+            let _ = (page_index, rects_str, quote_str);
             annotations_disabled()
         }
     })
@@ -1025,13 +1028,36 @@ mod tests {
     #[cfg(feature = "annotations")]
     #[test]
     fn annotation_pdf_anchor_validates_geometry() -> TestResult {
-        let json = take_string_result(jz_office_annotation_pdf_anchor(2, 10.0, 20.0, 100.0, 50.0))
-            .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+        let rects = c_string("[[10.0,20.0,100.0,50.0],[10.0,80.0,60.0,50.0]]")?;
+        let quote = c_string("选区原文")?;
+        // SAFETY: 参数均为合法 CString，结果通过 take_string_result 释放。
+        let json = take_string_result(unsafe {
+            jz_office_annotation_pdf_anchor(2, rects.as_ptr(), quote.as_ptr())
+        })
+        .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
         assert!(json.contains("\"format\":\"pdf\""), "json: {json}");
         assert!(json.contains("\"page_index\":2"), "json: {json}");
-        // 宽为 0 与 NaN 都被 core 校验拦下。
-        expect_error(jz_office_annotation_pdf_anchor(0, 0.0, 0.0, 0.0, 10.0))?;
-        expect_error(jz_office_annotation_pdf_anchor(0, 0.0, 0.0, f64::NAN, 10.0))?;
+        assert!(
+            json.contains("\"rects\":[[10.0,20.0,100.0,50.0],[10.0,80.0,60.0,50.0]]"),
+            "json: {json}"
+        );
+        assert!(json.contains("\"quote\":\"选区原文\""), "json: {json}");
+        assert!(
+            json.contains("\"coord_space\":\"pdf_user_space_unrotated\""),
+            "json: {json}"
+        );
+        // 宽为 0、空数组、坏 JSON 都被拦下。
+        for bad_rects in ["[[0.0,0.0,0.0,10.0]]", "[]", "not json"] {
+            let bad = c_string(bad_rects)?;
+            // SAFETY: 参数均为合法 CString，结果通过 expect_error 释放。
+            expect_error(unsafe {
+                jz_office_annotation_pdf_anchor(0, bad.as_ptr(), quote.as_ptr())
+            })?;
+        }
+        // SAFETY: 测试空指针防护逻辑。
+        expect_error(unsafe {
+            jz_office_annotation_pdf_anchor(0, std::ptr::null(), quote.as_ptr())
+        })?;
         Ok(())
     }
 

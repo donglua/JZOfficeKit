@@ -38,7 +38,8 @@ pub use annotations::{
     Anchor, AnchorRegion, AnchorRelocation, Annotation, AnnotationFilter, AnnotationKind,
     AnnotationSidecar, AnnotationStatus, DocxAnchor, LocatorExtension, PdfAnchor, PptxAnchor,
     Relocation, RelocationStatus, Reply, SidecarRelocation, StructuredLocator, XlsxAnchor,
-    MAX_RELOCATION_CANDIDATES, SIDECAR_SCHEMA_VERSION,
+    MAX_PDF_QUOTE_CHARS, MAX_RELOCATION_CANDIDATES, PDF_COORD_ORIGIN, PDF_COORD_SPACE,
+    PDF_COORD_UNIT, SIDECAR_SCHEMA_VERSION,
 };
 pub use limits::{LimitError, LimitKind, ParseLimits};
 pub use package::Package;

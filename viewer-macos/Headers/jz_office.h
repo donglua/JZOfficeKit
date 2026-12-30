@@ -35,7 +35,7 @@ JZStringResult jz_office_annotation_sidecar_save(const char* sidecar_path_utf8, 
 JZStringResult jz_office_annotation_capture_docx(const char* doc_path_utf8, const char* locator_json_utf8, uint32_t start_char, uint32_t end_char);
 JZStringResult jz_office_annotation_capture_xlsx(const char* doc_path_utf8, const char* locator_json_utf8, uint32_t start_char, uint32_t end_char);
 JZStringResult jz_office_annotation_capture_pptx(const char* doc_path_utf8, const char* locator_json_utf8, uint32_t start_char, uint32_t end_char);
-JZStringResult jz_office_annotation_pdf_anchor(uint32_t page_index, double x, double y, double width, double height);
+JZStringResult jz_office_annotation_pdf_anchor(uint32_t page_index, const char* rects_json_utf8, const char* quote_utf8);
 JZStringResult jz_office_annotation_insert(const char* sidecar_json_utf8, const char* annotation_json_utf8);
 JZStringResult jz_office_annotation_update_body(const char* sidecar_json_utf8, const char* id_utf8, const char* body_utf8, const char* modified_at_utf8);
 JZStringResult jz_office_annotation_reply(const char* sidecar_json_utf8, const char* id_utf8, const char* reply_json_utf8);
