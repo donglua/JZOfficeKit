@@ -371,6 +371,62 @@ fn pdf_anchor_validation_rejects_bad_rect() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn pdf_anchor_from_json_and_load_path_reject_invalid_rect_and_ext() -> TestResult {
+    let zero_width = r#"{
+      "schema_version": 1,
+      "annotations": [{
+        "id": "bad-pdf-1",
+        "author": "reviewer",
+        "created_at": "2026-12-29T10:00:00+08:00",
+        "modified_at": "2026-12-29T10:00:00+08:00",
+        "kind": "comment",
+        "body": "bad",
+        "anchor": {
+          "format": "pdf",
+          "page_index": 0,
+          "rect": [0.0, 0.0, 0.0, 1.0]
+        }
+      }]
+    }"#;
+    assert!(matches!(
+        AnnotationSidecar::from_json(zero_width),
+        Err(Error::InvalidAnnotation(_))
+    ));
+
+    let drifted_ext = r#"{
+      "schema_version": 1,
+      "annotations": [{
+        "id": "bad-pdf-2",
+        "author": "reviewer",
+        "created_at": "2026-12-29T10:00:00+08:00",
+        "modified_at": "2026-12-29T10:00:00+08:00",
+        "kind": "comment",
+        "body": "bad",
+        "anchor": {
+          "format": "pdf",
+          "page_index": 1,
+          "rect": [0.0, 0.0, 10.0, 10.0],
+          "ext": { "page_index": 9 }
+        }
+      }]
+    }"#;
+    assert!(matches!(
+        AnnotationSidecar::from_json(drifted_ext),
+        Err(Error::InvalidAnnotation(_))
+    ));
+
+    let tmp_path = std::env::temp_dir().join(format!(
+        "jz-office-invalid-pdf-sidecar-{}.json",
+        std::process::id()
+    ));
+    std::fs::write(&tmp_path, zero_width)?;
+    let load_err = AnnotationSidecar::load_path(&tmp_path);
+    let _ = std::fs::remove_file(&tmp_path);
+    assert!(matches!(load_err, Err(Error::InvalidAnnotation(_))));
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // 批注管理 API
 // ---------------------------------------------------------------------------

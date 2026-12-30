@@ -295,11 +295,17 @@ impl AnnotationSidecar {
         }
     }
 
-    /// 从 JSON 文本读取 sidecar：旧 schema 自动迁移，未知高版本明确报错。
+    /// 从 JSON 文本读取 sidecar：旧 schema 自动迁移，未知高版本明确报错，
+    /// 反序列化后对所有锚点执行完整性校验。
     pub fn from_json(text: &str) -> Result<Self> {
         let value: serde_json::Value = serde_json::from_str(text)?;
         let migrated = migrate_to_current(value)?;
         let sidecar: Self = serde_json::from_value(migrated)?;
+        for annotation in &sidecar.annotations {
+            if let Some(Anchor::Pdf(pdf)) = &annotation.anchor {
+                pdf.validate()?;
+            }
+        }
         Ok(sidecar)
     }
 
