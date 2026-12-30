@@ -144,9 +144,17 @@ pub unsafe extern "C" fn jz_office_prewarm_search_index(
     let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<String, String> {
         // SAFETY: 委托 c_str_to_string 检查空指针并按 C 字符串解析。
         let path_str = unsafe { c_str_to_string(path_utf8)? };
-        jz_office_core::prewarm_search_index(Path::new(&path_str))
-            .map(|()| "true".to_owned())
-            .map_err(|e| e.to_string())
+        #[cfg(feature = "search")]
+        {
+            jz_office_core::prewarm_search_index(Path::new(&path_str))
+                .map(|()| "true".to_owned())
+                .map_err(|e| e.to_string())
+        }
+        #[cfg(not(feature = "search"))]
+        {
+            let _ = path_str;
+            Err("Document search is disabled in this build".to_owned())
+        }
     }));
 
     match outcome {
@@ -180,8 +188,16 @@ pub unsafe extern "C" fn jz_office_search_path(
         let path_str = unsafe { c_str_to_string(path_utf8)? };
         // SAFETY: 委托 c_str_to_string 检查空指针并按 C 字符串解析。
         let query_str = unsafe { c_str_to_string(query_utf8)? };
-        jz_office_core::search_path_to_json(Path::new(&path_str), &query_str)
-            .map_err(|e| e.to_string())
+        #[cfg(feature = "search")]
+        {
+            jz_office_core::search_path_to_json(Path::new(&path_str), &query_str)
+                .map_err(|e| e.to_string())
+        }
+        #[cfg(not(feature = "search"))]
+        {
+            let _ = (&path_str, &query_str);
+            Err("Document search is disabled in this build".to_owned())
+        }
     }));
 
     match outcome {

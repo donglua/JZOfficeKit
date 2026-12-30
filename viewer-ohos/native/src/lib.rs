@@ -58,7 +58,16 @@ fn metadata_to_json(path: &str) -> Result<String> {
 fn search_path_to_json(path: &str, query: &str) -> Result<String> {
     let result = catch_unwind(AssertUnwindSafe(
         || -> std::result::Result<String, String> {
-            jz_office_core::search_path_to_json(Path::new(path), query).map_err(|e| e.to_string())
+            #[cfg(feature = "search")]
+            {
+                jz_office_core::search_path_to_json(Path::new(path), query)
+                    .map_err(|e| e.to_string())
+            }
+            #[cfg(not(feature = "search"))]
+            {
+                let _ = (path, query);
+                Err("Document search is disabled in this build".to_owned())
+            }
         },
     ));
 
@@ -204,7 +213,15 @@ pub fn read_metadata(path: String) -> Result<String> {
 
 fn prewarm_search_index(path: &str) -> Result<()> {
     let result = catch_unwind(AssertUnwindSafe(|| {
-        jz_office_core::prewarm_search_index(Path::new(path)).map_err(|e| e.to_string())
+        #[cfg(feature = "search")]
+        {
+            jz_office_core::prewarm_search_index(Path::new(path)).map_err(|e| e.to_string())
+        }
+        #[cfg(not(feature = "search"))]
+        {
+            let _ = path;
+            Err("Document search is disabled in this build".to_owned())
+        }
     }));
     match result {
         Ok(Ok(())) => Ok(()),

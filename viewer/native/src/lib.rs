@@ -85,7 +85,15 @@ pub extern "system" fn Java_cn_jingzhuan_lib_office_NativeCore_prewarmSearchInde
 ) {
     let result = catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
         let path: String = env.get_string(&path).map_err(|e| e.to_string())?.into();
-        jz_office_core::prewarm_search_index(Path::new(&path)).map_err(|e| e.to_string())
+        #[cfg(feature = "search")]
+        {
+            jz_office_core::prewarm_search_index(Path::new(&path)).map_err(|e| e.to_string())
+        }
+        #[cfg(not(feature = "search"))]
+        {
+            let _ = path;
+            Err("Document search is disabled in this build".to_owned())
+        }
     }));
     let message = match result {
         Ok(Ok(())) => return,
@@ -108,11 +116,19 @@ pub extern "system" fn Java_cn_jingzhuan_lib_office_NativeCore_search(
     let result = catch_unwind(AssertUnwindSafe(|| -> Result<jstring, String> {
         let path: String = env.get_string(&path).map_err(|e| e.to_string())?.into();
         let query: String = env.get_string(&query).map_err(|e| e.to_string())?.into();
-        let json = jz_office_core::search_path_to_json(Path::new(&path), &query)
-            .map_err(|e| e.to_string())?;
-        env.new_string(json)
-            .map(JString::into_raw)
-            .map_err(|e| e.to_string())
+        #[cfg(feature = "search")]
+        {
+            let json = jz_office_core::search_path_to_json(Path::new(&path), &query)
+                .map_err(|e| e.to_string())?;
+            env.new_string(json)
+                .map(JString::into_raw)
+                .map_err(|e| e.to_string())
+        }
+        #[cfg(not(feature = "search"))]
+        {
+            let _ = (&path, &query);
+            Err("Document search is disabled in this build".to_owned())
+        }
     }));
     into_jni_string_or_throw(env, result, "Document search failed")
 }
