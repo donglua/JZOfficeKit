@@ -10,6 +10,24 @@ pub(super) struct Style {
     pub format: Option<String>,
 }
 
+/// 差分格式（styles.xml 的 `<dxfs>/<dxf>`）：条件格式规则命中后要套用的样式增量。
+/// 本批只解析并保存，求值套用在 conditional 模块按批接入；border 与 numFmt 先存概要，
+/// 套用范围见 conditional 模块注释。
+#[allow(dead_code)]
+#[derive(Clone, Default)]
+pub(super) struct Dxf {
+    /// dxf 字体解析结果（完整字体样式，套用时只取其中命中的增量）
+    pub font: Option<CellStyle>,
+    /// dxf 字体色（仅当 `<font>` 内显式给出 `<color>` 时有值）
+    pub font_color: Option<u32>,
+    /// dxf 填充色（ARGB），无有效填充时为 None
+    pub fill: Option<u32>,
+    /// dxf 边框四边颜色概要（[left, top, right, bottom]，与 CellStyle.borders 同序）
+    pub borders: [Option<u32>; 4],
+    /// dxf 数字格式（numFmtId, formatCode）
+    pub num_fmt: Option<(u32, String)>,
+}
+
 impl Default for Style {
     fn default() -> Self {
         Self {
@@ -30,9 +48,9 @@ pub(super) fn parse(
     root: Option<&Node>,
     theme: Option<&Node>,
     document: &mut Document,
-) -> Result<Vec<Style>> {
+) -> Result<(Vec<Style>, Vec<Dxf>)> {
     let Some(root) = root else {
-        return Ok(vec![Style::default()]);
+        return Ok((vec![Style::default()], Vec::new()));
     };
     if root.name != "styleSheet" {
         return Err(Error::Invalid("Invalid XLSX styles part"));
@@ -44,6 +62,7 @@ pub(super) fn parse(
         "numFmts",
         "cellXfs",
         "cellStyleXfs",
+        "dxfs",
     ] {
         if root
             .child(name)
@@ -125,7 +144,42 @@ pub(super) fn parse(
     if result.is_empty() {
         result.push(Style::default());
     }
-    Ok(result)
+    let mut dxfs = Vec::new();
+    if let Some(nodes) = root.child("dxfs") {
+        for node in nodes.named("dxf") {
+            dxfs.push(Dxf {
+                font: match node.child("font") {
+                    Some(font) => Some(appearance::font(font, &colors, document)?),
+                    None => None,
+                },
+                font_color: match node.child("font").and_then(|font| font.child("color")) {
+                    Some(color) => {
+                        Some(colors.color(Some(color), CellStyle::default().color, document)?)
+                    }
+                    None => None,
+                },
+                fill: match node.child("fill") {
+                    Some(fill) => match appearance::fill(fill, &colors, document)? {
+                        0 => None,
+                        value => Some(value),
+                    },
+                    None => None,
+                },
+                borders: match node.child("border") {
+                    Some(border) => appearance::border(border, &colors, document)?,
+                    None => [None; 4],
+                },
+                num_fmt: match node.child("numFmt") {
+                    Some(format) => Some((
+                        unsigned(format.attr("numFmtId"))?,
+                        format.attr("formatCode").to_owned(),
+                    )),
+                    None => None,
+                },
+            });
+        }
+    }
+    Ok((result, dxfs))
 }
 
 impl Tables {

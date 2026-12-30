@@ -5,6 +5,8 @@ mod cells;
 #[cfg(feature = "xlsx")]
 mod colors;
 #[cfg(feature = "xlsx")]
+mod conditional;
+#[cfg(feature = "xlsx")]
 mod coordinates;
 #[cfg_attr(not(feature = "xlsx"), allow(dead_code))]
 mod dates;
@@ -26,7 +28,7 @@ use crate::xml::Node;
 #[cfg(feature = "xlsx")]
 use crate::{Error, Package, Result};
 #[cfg(feature = "xlsx")]
-use styles::Style;
+use styles::{Dxf, Style};
 
 // 工作表行列上限已收敛到 ParseLimits（默认 10,000 行 / 256 列），见 core::limits。
 #[cfg(feature = "xlsx")]
@@ -93,6 +95,9 @@ impl Budget {
 #[cfg(feature = "xlsx")]
 struct Workbook {
     styles: Vec<Style>,
+    /// 条件格式差分格式表，求值套用批次（A5）读取
+    #[allow(dead_code)]
+    dxfs: Vec<Dxf>,
     strings: Vec<String>,
     date1904: bool,
     theme: crate::pptx::colors::Theme,
@@ -112,11 +117,20 @@ pub(crate) fn parse(package: &mut Package, part: &str, scope: crate::Scope) -> R
     }
     let theme = related_xml(package, part, "theme")?;
     let style_root = related_xml(package, part, "styles")?;
-    let styles = styles::parse(style_root.as_ref(), theme.as_ref(), &mut document)?;
+    let (styles, dxfs) = styles::parse(style_root.as_ref(), theme.as_ref(), &mut document)?;
+    // 条件格式的颜色（主题色/索引色）与单元格样式共用同一套颜色解析上下文
+    let colors = colors::Colors::new(
+        theme.as_ref(),
+        style_root
+            .as_ref()
+            .and_then(|root| root.child("colors"))
+            .and_then(|colors| colors.child("indexedColors")),
+    )?;
     document.cell_styles = styles.iter().map(|style| style.cell.clone()).collect();
     let chart_theme = crate::pptx::colors::Theme::from_node(theme.as_ref(), &mut document);
     let mut workbook = Workbook {
         styles,
+        dxfs,
         strings: Vec::new(),
         date1904: root
             .child("workbookPr")
@@ -192,8 +206,15 @@ pub(crate) fn parse(package: &mut Package, part: &str, scope: crate::Scope) -> R
             document.warn("Non-worksheet sheets are not supported");
             continue;
         }
-        let mut parsed =
-            worksheet::parse(package, target, &node, name, &mut workbook, &mut document)?;
+        let mut parsed = worksheet::parse(
+            package,
+            target,
+            &node,
+            name,
+            &mut workbook,
+            &colors,
+            &mut document,
+        )?;
         parsed.geometry = Some(crate::spreadsheet::SheetGeometry::compute(&parsed));
         document.sheets.push(parsed);
         parsed_sheets += 1;

@@ -1,4 +1,5 @@
-use super::{boolean, coordinates, dimension, drawing, unsigned, Workbook};
+use super::colors::Colors;
+use super::{boolean, conditional, coordinates, dimension, drawing, unsigned, Workbook};
 use crate::model::{Cell, Document, Sheet};
 use crate::xml::Node;
 use crate::{Error, Package, Result};
@@ -10,6 +11,7 @@ pub(super) fn parse(
     root: &Node,
     name: &str,
     workbook: &mut Workbook,
+    colors: &Colors,
     document: &mut Document,
 ) -> Result<Sheet> {
     let defaults = root.child("sheetFormatPr");
@@ -208,10 +210,11 @@ pub(super) fn parse(
     if root.child("legacyDrawing").is_some() || root.child("legacyDrawingHF").is_some() {
         document.warn("XLSX legacy VML drawings and comments are not supported.");
     }
+    // 条件格式已由 conditional 模块解析并在解析收尾求值，不再计入未支持名单
+    let _cf_groups = conditional::parse(root, colors, limits, document)?;
     for feature in [
         "picture",
         "pivotTableParts",
-        "conditionalFormatting",
         "autoFilter",
         "tableParts",
         "extLst",
