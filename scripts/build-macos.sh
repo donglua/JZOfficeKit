@@ -74,6 +74,18 @@ shrink_staticlib() {
         -exported_symbol _jz_office_clear_cache \
         -exported_symbol _jz_office_free_string \
         -exported_symbol _jz_office_free_bytes \
+        -exported_symbol _jz_office_annotation_sidecar_load \
+        -exported_symbol _jz_office_annotation_sidecar_save \
+        -exported_symbol _jz_office_annotation_capture_docx \
+        -exported_symbol _jz_office_annotation_capture_xlsx \
+        -exported_symbol _jz_office_annotation_capture_pptx \
+        -exported_symbol _jz_office_annotation_pdf_anchor \
+        -exported_symbol _jz_office_annotation_insert \
+        -exported_symbol _jz_office_annotation_update_body \
+        -exported_symbol _jz_office_annotation_reply \
+        -exported_symbol _jz_office_annotation_set_status \
+        -exported_symbol _jz_office_annotation_soft_delete \
+        -exported_symbol _jz_office_annotations_relocate \
         "${input_a}" \
         -o "${tmp_o}"
     # Rust fat LTO 与 std rlib 会把 LLVM bitcode 嵌入静态库（__LLVM,__bitcode

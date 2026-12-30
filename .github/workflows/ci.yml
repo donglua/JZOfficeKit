@@ -215,3 +215,20 @@ jobs:
         run: |
           chmod +x scripts/build-macos.sh
           ./scripts/build-macos.sh --universal
+
+      - name: Verify annotation symbols in XCFramework
+        shell: bash
+        run: |
+          lib="$(find viewer-macos/libs/CJZOffice.xcframework -name 'libjz_office_macos.a' | head -n 1)"
+          if [[ -z "${lib}" ]]; then
+            echo "::error::libjz_office_macos.a not found in XCFramework"
+            exit 1
+          fi
+          symbols="$(nm -gU "${lib}")"
+          for sym in jz_office_annotation_sidecar_load jz_office_annotation_sidecar_save jz_office_annotation_capture_docx jz_office_annotation_capture_xlsx jz_office_annotation_capture_pptx jz_office_annotation_pdf_anchor jz_office_annotation_insert jz_office_annotation_update_body jz_office_annotation_reply jz_office_annotation_set_status jz_office_annotation_soft_delete jz_office_annotations_relocate; do
+            if ! grep -q "_${sym}" <<<"${symbols}"; then
+              echo "::error::missing exported symbol _${sym} in ${lib} (check scripts/build-macos.sh whitelist)"
+              exit 1
+            fi
+          done
+          echo "All 12 annotation symbols present in ${lib}"

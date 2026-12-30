@@ -298,6 +298,7 @@ name = "jz-office-macos"
 version = "0.23.1"
 dependencies = [
  "jz-office-core",
+ "serde_json",
 ]
 
 [[package]]
