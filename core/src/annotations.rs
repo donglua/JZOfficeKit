@@ -22,7 +22,9 @@ use crate::model::{Document, Kind, SearchMatch, TextRegion};
 use crate::search::SearchIndex;
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// 当前 sidecar schema 版本。格式变更时递增，并为每个旧版本补一段迁移。
 pub const SIDECAR_SCHEMA_VERSION: u32 = 1;
@@ -309,11 +311,38 @@ impl AnnotationSidecar {
         Self::from_json(&std::fs::read_to_string(path)?)
     }
 
-    /// 写回 sidecar：先写同目录临时文件再重命名，避免中途失败留下半截文件。
+    /// 写回 sidecar：同目录独占创建唯一临时文件，写入并 `sync_all` 后原子重命名，
+    /// 保留已有目标文件权限并在失败时清理临时文件。
     pub fn save_path(&self, path: &Path) -> Result<()> {
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, self.to_json()?)?;
-        std::fs::rename(&tmp, path)?;
+        let content = self.to_json()?;
+        let parent = match path.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir,
+            _ => Path::new("."),
+        };
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("sidecar.json");
+        let existing_perms = std::fs::metadata(path).ok().map(|meta| meta.permissions());
+        let (tmp_path, mut file) = create_unique_temp_file(parent, file_name)?;
+        let write_result = (|| -> std::io::Result<()> {
+            if let Some(perms) = existing_perms {
+                file.set_permissions(perms)?;
+            }
+            file.write_all(content.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&tmp_path, path)?;
+            #[cfg(unix)]
+            if let Ok(dir) = std::fs::File::open(parent) {
+                let _ = dir.sync_all();
+            }
+            Ok(())
+        })();
+        if let Err(err) = write_result {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(err.into());
+        }
         Ok(())
     }
 
@@ -333,6 +362,30 @@ impl AnnotationSidecar {
     pub fn active(&self) -> impl Iterator<Item = &Annotation> {
         self.annotations.iter().filter(|item| !item.deleted)
     }
+}
+
+static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn create_unique_temp_file(parent: &Path, file_name: &str) -> Result<(PathBuf, std::fs::File)> {
+    let pid = std::process::id();
+    for _ in 0..64 {
+        let seq = TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".{file_name}.{pid}.{seq}.tmp"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => return Ok((candidate, file)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "failed to create unique temporary sidecar file",
+    )
+    .into())
 }
 
 /// 把任意旧版 sidecar JSON 迁移到当前 schema。缺 `schema_version` 视为 0 版。

@@ -112,6 +112,43 @@ fn sidecar_save_and_load_path_round_trip() -> TestResult {
 }
 
 #[test]
+fn sidecar_save_path_overwrites_preserves_perms_and_cleans_tmp() -> TestResult {
+    let dir = std::env::temp_dir().join(format!(
+        "jz-office-annotations-save-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir)?;
+
+    let path_a = dir.join("a.json");
+    let path_b = dir.join("a.annotations");
+    let sidecar_a = AnnotationSidecar::new(Some("a.docx".to_string()));
+    let sidecar_b = AnnotationSidecar::new(Some("b.docx".to_string()));
+    sidecar_a.save_path(&path_a)?;
+    sidecar_b.save_path(&path_b)?;
+    assert_eq!(AnnotationSidecar::load_path(&path_a)?, sidecar_a);
+    assert_eq!(AnnotationSidecar::load_path(&path_b)?, sidecar_b);
+
+    // 覆盖已有文件并保留权限
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path_a, std::fs::Permissions::from_mode(0o600))?;
+        sidecar_b.save_path(&path_a)?;
+        let mode = std::fs::metadata(&path_a)?.permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    // 确认无残留 .tmp 文件
+    let leftovers: Vec<_> = std::fs::read_dir(&dir)?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
 fn migration_from_v0_upgrades_without_data_loss() -> TestResult {
     // 0 版：无 schema_version，正文字段名为 text，无 kind/status/deleted/replies/modified_at。
     let v0 = r#"{
