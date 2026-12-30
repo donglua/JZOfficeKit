@@ -177,9 +177,26 @@ public final class OfficePreviewController: ObservableObject {
             }
         }
         guard page != currentPage else { return }
-        currentPage = page
-        notifyPageListeners()
+        // 画布在滚动与布局过程中同步回调本方法；若此刻直接写 @Published 的
+        // currentPage，SwiftUI 会在 AppKit 的约束更新阶段发起失效，macOS 26+
+        // 直接抛 NSException（_postWindowNeedsUpdateConstraints）。合并连续
+        // 检测结果，推迟到下一轮主队列再发布。
+        pendingDetectedPage = page
+        guard !detectedPagePublishScheduled else { return }
+        detectedPagePublishScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.detectedPagePublishScheduled = false
+            guard let pending = self.pendingDetectedPage else { return }
+            self.pendingDetectedPage = nil
+            guard pending != self.currentPage else { return }
+            self.currentPage = pending
+            self.notifyPageListeners()
+        }
     }
+
+    private var pendingDetectedPage: Int?
+    private var detectedPagePublishScheduled = false
 
     public func onPageScrollDetected(_ page: Int) {
         onPageScrollDetected(page: page)
