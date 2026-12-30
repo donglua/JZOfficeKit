@@ -285,8 +285,8 @@ pub(super) fn apply(groups: &[ConditionalFormatting], cells: &mut [Cell]) {
         stats.push(per_rule);
     }
 
-    for index in 0..cells.len() {
-        let (row, column, value) = (cells[index].row, cells[index].column, cells[index].value);
+    for cell in cells.iter_mut() {
+        let (row, column, value) = (cell.row, cell.column, cell.value);
         let mut applicable: Vec<(i32, usize, usize)> = Vec::new();
         for (group_index, group) in groups.iter().enumerate() {
             if group.sqref.iter().any(|range| contains(range, row, column)) {
@@ -309,7 +309,7 @@ pub(super) fn apply(groups: &[ConditionalFormatting], cells: &mut [Cell]) {
                 } => match value {
                     Some(value) => {
                         let (fraction, axis, negative) = data_bar(points, numbers, value);
-                        cells[index].cf.get_or_insert_default().data_bar = Some(DataBar {
+                        cell.cf.get_or_insert_default().data_bar = Some(DataBar {
                             fraction: fraction as f32,
                             axis: axis as f32,
                             negative,
@@ -323,7 +323,7 @@ pub(super) fn apply(groups: &[ConditionalFormatting], cells: &mut [Cell]) {
                 CfRuleType::ColorScale { points, colors } => match value {
                     Some(value) => match color_scale(points, colors, numbers, value) {
                         Some(fill) => {
-                            cells[index].cf.get_or_insert_default().fill = Some(fill);
+                            cell.cf.get_or_insert_default().fill = Some(fill);
                             true
                         }
                         None => false,
