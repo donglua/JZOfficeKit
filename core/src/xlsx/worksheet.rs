@@ -211,7 +211,7 @@ pub(super) fn parse(
         document.warn("XLSX legacy VML drawings and comments are not supported.");
     }
     // 条件格式已由 conditional 模块解析并在解析收尾求值，不再计入未支持名单
-    let _cf_groups = conditional::parse(root, colors, limits, document)?;
+    let cf_groups = conditional::parse(root, colors, limits, document)?;
     for feature in [
         "picture",
         "pivotTableParts",
@@ -228,6 +228,8 @@ pub(super) fn parse(
     sheet
         .cells
         .sort_unstable_by_key(|cell| (cell.row, cell.column));
+    // 条件格式求值后处理：单元格全部就位后按规则预计算统计并逐格套用
+    conditional::apply(&cf_groups, &mut sheet.cells);
     Ok(sheet)
 }
 
