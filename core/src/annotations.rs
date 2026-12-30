@@ -411,9 +411,10 @@ pub type Relocation = AnchorRelocation<DocxAnchor>;
 
 /// 在（可能已被编辑的）文档上重定位 DOCX 锚点。
 ///
-/// 顺序：先校验原定位处文本是否仍为引用原文；否则在全部段落中按引用原文
-/// 精确搜索候选，唯一候选直接定位，多候选时用前后文消歧，仍多义或
-/// 无候选时判 [`RelocationStatus::Orphaned`]。
+/// 顺序：在全部段落中按引用原文精确搜索候选；唯一候选直接定位，
+/// 多候选优先用前后文消歧（唯一上下文直接采用；多处上下文相同时再用原位置
+/// 消歧；无上下文匹配时回退到原位置），仍多义或无候选时判
+/// [`RelocationStatus::Orphaned`]。
 pub fn relocate_docx_anchor(anchor: &DocxAnchor, document: &Document) -> Relocation {
     let orphaned = Relocation {
         status: RelocationStatus::Orphaned,
@@ -448,7 +449,7 @@ pub fn relocate_docx_anchor(anchor: &DocxAnchor, document: &Document) -> Relocat
         }
     }
     // 消歧顺序与其它格式锚点共用同一实现（见 `disambiguate`）：
-    // 唯一候选直接定位，多候选先看原位置、再用前后文，仍多义判孤立。
+    // 唯一候选直接定位，多候选优先按前后文消歧、再用原位置，仍多义判孤立。
     match disambiguate(
         candidates,
         |candidate| {
@@ -610,8 +611,11 @@ fn core_from_bytes(text: &str, start_byte: usize, end_byte: usize) -> TextAnchor
     }
 }
 
-/// 多候选消歧（三种文本锚点共用，顺序与 ADR-0002 一致）：
-/// 唯一候选直接定位；多候选先看原位置是否仍成立，再用前后文消歧；
+/// 多候选消歧（三种文本锚点共用，顺序见 ADR-0004）：
+/// 唯一候选直接定位；多候选优先匹配前后文：
+/// - 上下文唯一匹配时直接采用（避免插入段落/行后原坐标恰好落到另一处重复文本）；
+/// - 多个候选上下文均匹配时，再用原位置消歧；
+/// - 上下文无匹配时，回退到原位置（仅唯一命中时采纳）；
 /// 仍多义或无候选时返回 `None`（判孤立，不猜测位置）。
 fn disambiguate<T: Clone>(
     candidates: Vec<T>,
@@ -626,15 +630,24 @@ fn disambiguate<T: Clone>(
     if candidates.len() == 1 {
         return candidates.into_iter().next();
     }
-    if let Some(found) = candidates.iter().find(|candidate| is_original(candidate)) {
-        return Some(found.clone());
+    let context_matches: Vec<&T> = candidates
+        .iter()
+        .filter(|candidate| {
+            let (candidate_prefix, candidate_suffix) = context(candidate);
+            candidate_prefix == prefix && candidate_suffix == suffix
+        })
+        .collect();
+    if context_matches.len() == 1 {
+        return Some(context_matches[0].clone());
     }
-    let mut matches = candidates.iter().filter(|candidate| {
-        let (candidate_prefix, candidate_suffix) = context(candidate);
-        candidate_prefix == prefix && candidate_suffix == suffix
-    });
-    let first = matches.next()?;
-    if matches.next().is_some() {
+    let pool: Vec<&T> = if context_matches.len() > 1 {
+        context_matches
+    } else {
+        candidates.iter().collect()
+    };
+    let mut original_matches = pool.into_iter().filter(|candidate| is_original(candidate));
+    let first = original_matches.next()?;
+    if original_matches.next().is_some() {
         return None;
     }
     Some(first.clone())

@@ -243,3 +243,36 @@ fn capture_rejects_out_of_bounds_range() -> TestResult {
     assert!(matches!(err, Err(Error::InvalidAnnotation(_))));
     Ok(())
 }
+
+#[test]
+fn relocation_prefers_unique_context_over_stale_original_position() -> TestResult {
+    let before = parse_doc(&["A 重复文本 B", "C 重复文本 D"])?;
+    let hits = before.search("重复文本");
+    assert_eq!(hits.len(), 2);
+    let hit_c = hits
+        .iter()
+        .find(|hit| hit.block_index == Some(1))
+        .ok_or("hit C missing")?;
+    let anchor = DocxAnchor::capture(
+        &before,
+        &StructuredLocator::from(hit_c),
+        hit_c.start_char,
+        hit_c.end_char,
+    )?;
+    assert_eq!(anchor.prefix, "C ");
+    assert_eq!(anchor.suffix, " D");
+
+    // 在文首插入一段后，旧 block_index=1 恰好落到 A 且字符偏移相同；
+    // 唯一上下文匹配的应为 block_index=2 的 C，而不是 A。
+    let after = parse_doc(&["文首新增段落", "A 重复文本 B", "C 重复文本 D"])?;
+    let result = relocate_docx_anchor(&anchor, &after);
+    assert_eq!(
+        result.status,
+        jz_office_core::annotations::RelocationStatus::Located
+    );
+    let relocated = result.anchor.ok_or("relocated anchor missing")?;
+    assert_eq!(relocated.locator.block_index, Some(2));
+    assert_eq!(relocated.prefix, "C ");
+    assert_eq!(relocated.suffix, " D");
+    Ok(())
+}
