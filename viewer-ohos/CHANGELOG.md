@@ -1,5 +1,30 @@
 # 更新日志
 
+## 0.23.2
+
+发布页面：[v0.23.2 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.23.2)。
+
+### 批注（0.23 批次 3 第一阶段）
+
+- **正文更新与批量重定位（`core`）**：`AnnotationSidecar` 新增 `update_body`（更新批注正文与修改时间）；新增 `relocate_sidecar_annotations`，对 sidecar 内全部文本锚点按当前文档批量重定位，孤立锚点保持原状并计入结果。
+- **PDF 锚点形状修正（`core`，仅 sidecar）**：`PdfAnchor` 由单矩形改为矩形数组 `rects`（逐段矩形、不存并集），并新增截断的原文片段 `quote` 作校验指纹与坐标空间字段（`coord_space` / `origin` / `unit`，默认未旋转 PDF 用户空间）；`schema_version` 保持 1 不变，本次为落盘前的形状修正，既有几何锚点语义不变。`core` 仍不解析 PDF。
+- **批注 C-ABI 导出（`viewer-macos`）**：macOS 原生层新增 12 个批注导出（sidecar 加载 / 保存、docx / xlsx / pptx 锚点捕获、PDF 锚点构造、插入、更新正文、回复、状态变更、软删除与批量重定位），头文件与 `scripts/build-macos.sh` 符号白名单同步，CI 新增导出符号核对步与头文件 / 实现 / 白名单三方对账测试。
+
+### 条件格式（`core`，XLSX）
+
+- **原始值保留与规则解析**：单元格保留原始数值供条件格式求值；解析工作表条件格式规则与 `styles.xml` 的 `dxfs` 差异样式表。
+- **解析期求值**：`dataBar`（数据条）与 `colorScale`（色阶）在解析期求值，结果写入单元格的稀疏条件格式字段，查看器无需原始规则即可绘制；`cellIs` / `expression` 类规则本版不求值。
+
+### 修复（`viewer-macos`）
+
+- **预览加载代次守卫**：`OfficePreviewView` 加载引入 generation 守卫，快速切换文档时丢弃已取消或过期的解析结果（含异常分支），避免旧文档结果覆盖当前文档。
+
+### 文档与许可
+
+- **NOTICE**：新增 NOTICE，标注条件格式实现参照移植的来源（Apache-2.0 通道），HAR 打包同步包含 NOTICE。
+- **ADR-0005**：Web 平台定走 WASM 桥接（新增 `viewer-web` 方向，core 三处以 wasm32 条件编译收敛），实现未启动。
+- **ADR-0006**：给 core 加 PDF 支持定为独立 crate + 默认关的 `pdf` feature，L1 只做结构与文本层，实现未启动。
+
 ## 0.23.1
 
 发布页面：[v0.23.1 Release](https://github.com/donglua/JZOfficeKit/releases/tag/v0.23.1)。
