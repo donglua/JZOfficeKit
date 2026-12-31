@@ -84,9 +84,9 @@ export declare function searchAsync(path: string, query: string, abortSignal?: A
 /** 当前原生库是否启用批注特性（默认构建为 false） */
 export declare function annotationsSupported(): boolean
 
-/** 同步批注分发入口（未启用 annotations 时直接抛出禁用错误） */
-export declare function annotationCall(op: string, args: Array<string>): string
+/** 同步批注分发入口（仅在启用 annotations 特性时导出） */
+export declare const annotationCall: ((op: string, args: Array<string>) => string) | undefined
 
-/** 异步批注分发入口（通过 libuv Worker 线程池执行） */
-export declare function annotationCallAsync(op: string, args: Array<string>, abortSignal?: AbortSignal | undefined | null): Promise<string>
+/** 异步批注分发入口（仅在启用 annotations 特性时导出，通过 libuv Worker 线程池执行） */
+export declare const annotationCallAsync: ((op: string, args: Array<string>, abortSignal?: AbortSignal | undefined | null) => Promise<string>) | undefined
 

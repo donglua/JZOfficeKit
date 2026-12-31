@@ -27,14 +27,14 @@ export class OfficeAnnotations {
   }
 
   private static invokeSync(req: AnnotationRequest): string {
-    if (!annotationsSupported()) {
+    if (!annotationsSupported() || annotationCall === undefined) {
       throw new Error(ANNOTATIONS_DISABLED_MESSAGE);
     }
     return annotationCall(req.op, req.args);
   }
 
   private static async invokeAsync(req: AnnotationRequest, signal?: AbortSignal): Promise<string> {
-    if (!annotationsSupported()) {
+    if (!annotationsSupported() || annotationCallAsync === undefined) {
       throw new Error(ANNOTATIONS_DISABLED_MESSAGE);
     }
     return await annotationCallAsync(req.op, req.args, signal);

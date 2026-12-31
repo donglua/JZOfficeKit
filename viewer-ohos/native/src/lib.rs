@@ -357,9 +357,6 @@ pub fn evict_cache(path: String) -> Result<()> {
     }
 }
 
-#[cfg(not(feature = "annotations"))]
-const ANNOTATIONS_DISABLED: &str = "Annotations are disabled in this build";
-
 #[cfg(feature = "annotations")]
 fn parse_u32_arg(raw: &str, name: &str) -> std::result::Result<u32, String> {
     raw.parse::<u32>()
@@ -464,28 +461,26 @@ fn dispatch_annotation_op(op: &str, args: &[String]) -> Result<String> {
     }
 }
 
-#[cfg(not(feature = "annotations"))]
-fn dispatch_annotation_op(_op: &str, _args: &[String]) -> Result<String> {
-    Err(Error::from_reason(ANNOTATIONS_DISABLED.to_owned()))
-}
-
 /// 当前原生库是否启用批注特性（默认构建为 false）。
 #[napi]
 pub fn annotations_supported() -> bool {
     cfg!(feature = "annotations")
 }
 
-/// 同步批注分发入口（未启用 annotations 时直接返回禁用错误）。
+/// 同步批注分发入口（仅在启用 annotations 特性时导出）。
+#[cfg(feature = "annotations")]
 #[napi]
 pub fn annotation_call(op: String, args: Vec<String>) -> Result<String> {
     dispatch_annotation_op(&op, &args)
 }
 
+#[cfg(feature = "annotations")]
 pub struct AnnotationCallTask {
     op: String,
     args: Vec<String>,
 }
 
+#[cfg(feature = "annotations")]
 #[napi]
 impl Task for AnnotationCallTask {
     type Output = String;
@@ -500,7 +495,8 @@ impl Task for AnnotationCallTask {
     }
 }
 
-/// 异步批注分发入口（通过 libuv Worker 线程池执行）。
+/// 异步批注分发入口（仅在启用 annotations 特性时导出，通过 libuv Worker 线程池执行）。
+#[cfg(feature = "annotations")]
 #[napi]
 pub fn annotation_call_async(
     op: String,

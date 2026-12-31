@@ -45,3 +45,13 @@ mkdir -p "${TYPES_DIR}"
 if ! cmp -s "${NATIVE_DIR}/dist/index.d.ts" "${TYPES_DIR}/index.d.ts"; then
     cp -f "${NATIVE_DIR}/dist/index.d.ts" "${TYPES_DIR}/index.d.ts"
 fi
+if [[ "${OHOS_ANNOTATIONS:-0}" != "1" ]] && ! grep -q 'annotationCall' "${TYPES_DIR}/index.d.ts"; then
+    cat >> "${TYPES_DIR}/index.d.ts" <<'EOF'
+
+/** 同步批注分发入口（仅在启用 annotations 特性时导出） */
+export declare const annotationCall: ((op: string, args: Array<string>) => string) | undefined
+
+/** 异步批注分发入口（仅在启用 annotations 特性时导出，通过 libuv Worker 线程池执行） */
+export declare const annotationCallAsync: ((op: string, args: Array<string>, abortSignal?: AbortSignal | undefined | null) => Promise<string>) | undefined
+EOF
+fi
