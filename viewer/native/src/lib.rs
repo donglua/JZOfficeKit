@@ -149,7 +149,9 @@ fn non_negative_jint_to_u32(value: jni::sys::jint, name: &str) -> Result<u32, St
 
 #[cfg(feature = "annotations")]
 fn jni_string(env: &mut JNIEnv<'_>, value: &JString<'_>) -> Result<String, String> {
-    env.get_string(value).map(Into::into).map_err(|e| e.to_string())
+    env.get_string(value)
+        .map(Into::into)
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(feature = "annotations")]
@@ -208,13 +210,9 @@ pub extern "system" fn Java_cn_jingzhuan_lib_office_NativeCore_annotationCapture
         let locator = jni_string(&mut env, &locator_json)?;
         let start = non_negative_jint_to_u32(start_char, "startChar")?;
         let end = non_negative_jint_to_u32(end_char, "endChar")?;
-        let json = jz_office_core::annotation_capture_docx_to_json(
-            Path::new(&path),
-            &locator,
-            start,
-            end,
-        )
-        .map_err(|e| e.to_string())?;
+        let json =
+            jz_office_core::annotation_capture_docx_to_json(Path::new(&path), &locator, start, end)
+                .map_err(|e| e.to_string())?;
         new_jni_string(&env, json)
     }));
     into_jni_string_or_throw(env, result, "Annotation DOCX capture failed")
@@ -235,13 +233,9 @@ pub extern "system" fn Java_cn_jingzhuan_lib_office_NativeCore_annotationCapture
         let locator = jni_string(&mut env, &locator_json)?;
         let start = non_negative_jint_to_u32(start_char, "startChar")?;
         let end = non_negative_jint_to_u32(end_char, "endChar")?;
-        let json = jz_office_core::annotation_capture_xlsx_to_json(
-            Path::new(&path),
-            &locator,
-            start,
-            end,
-        )
-        .map_err(|e| e.to_string())?;
+        let json =
+            jz_office_core::annotation_capture_xlsx_to_json(Path::new(&path), &locator, start, end)
+                .map_err(|e| e.to_string())?;
         new_jni_string(&env, json)
     }));
     into_jni_string_or_throw(env, result, "Annotation XLSX capture failed")
@@ -262,13 +256,9 @@ pub extern "system" fn Java_cn_jingzhuan_lib_office_NativeCore_annotationCapture
         let locator = jni_string(&mut env, &locator_json)?;
         let start = non_negative_jint_to_u32(start_char, "startChar")?;
         let end = non_negative_jint_to_u32(end_char, "endChar")?;
-        let json = jz_office_core::annotation_capture_pptx_to_json(
-            Path::new(&path),
-            &locator,
-            start,
-            end,
-        )
-        .map_err(|e| e.to_string())?;
+        let json =
+            jz_office_core::annotation_capture_pptx_to_json(Path::new(&path), &locator, start, end)
+                .map_err(|e| e.to_string())?;
         new_jni_string(&env, json)
     }));
     into_jni_string_or_throw(env, result, "Annotation PPTX capture failed")
