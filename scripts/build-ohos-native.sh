@@ -42,16 +42,55 @@ fi
 
 TYPES_DIR="${HAR_DIR}/src/main/cpp/types/libjz_office_ohos"
 mkdir -p "${TYPES_DIR}"
-if ! cmp -s "${NATIVE_DIR}/dist/index.d.ts" "${TYPES_DIR}/index.d.ts"; then
-    cp -f "${NATIVE_DIR}/dist/index.d.ts" "${TYPES_DIR}/index.d.ts"
-fi
-if [[ "${OHOS_ANNOTATIONS:-0}" != "1" ]] && ! grep -q 'annotationCall' "${TYPES_DIR}/index.d.ts"; then
-    cat >> "${TYPES_DIR}/index.d.ts" <<'EOF'
+TMP_D_TS="$(mktemp "${TMPDIR:-/tmp}/jz-office-ohos-index.XXXXXX")"
+trap 'rm -f "${TMP_D_TS:-}"' EXIT
+
+# ohrs 在 OHOS_ANNOTATIONS=1 下会生成非空 function 声明；统一剥离并追加可空 const 声明，保证 ON/OFF 构建产物一致
+awk '
+{
+    lines[NR] = $0
+}
+END {
+    for (i = 1; i <= NR; i++) {
+        if (lines[i] ~ /^export declare (function|const) annotationCall(Async)?([^A-Za-z0-9_]|$)/) {
+            skip[i] = 1
+            if (i > 1 && lines[i - 1] ~ /^[[:space:]]*\/\*\*.*\*\/[[:space:]]*$/) {
+                skip[i - 1] = 1
+            }
+        }
+    }
+    printed_any = 0
+    pending_blank = 0
+    for (i = 1; i <= NR; i++) {
+        if (skip[i]) {
+            continue
+        }
+        if (lines[i] ~ /^[[:space:]]*$/) {
+            if (printed_any) {
+                pending_blank = 1
+            }
+        } else {
+            if (pending_blank) {
+                print ""
+            }
+            print lines[i]
+            printed_any = 1
+            pending_blank = 0
+        }
+    }
+}
+' "${NATIVE_DIR}/dist/index.d.ts" > "${TMP_D_TS}"
+
+cat >> "${TMP_D_TS}" <<'EOF'
 
 /** 同步批注分发入口（仅在启用 annotations 特性时导出） */
 export declare const annotationCall: ((op: string, args: Array<string>) => string) | undefined
 
 /** 异步批注分发入口（仅在启用 annotations 特性时导出，通过 libuv Worker 线程池执行） */
 export declare const annotationCallAsync: ((op: string, args: Array<string>, abortSignal?: AbortSignal | undefined | null) => Promise<string>) | undefined
+
 EOF
+
+if ! cmp -s "${TMP_D_TS}" "${TYPES_DIR}/index.d.ts"; then
+    cp -f "${TMP_D_TS}" "${TYPES_DIR}/index.d.ts"
 fi
