@@ -21,6 +21,8 @@ annotations = ["jz-office-core/annotations"]
 
 [dependencies]
 jz-office-core = { path = "../../core", default-features = false }
+
+[dev-dependencies]
 serde_json = "=1.0.149"
 
 [lints]

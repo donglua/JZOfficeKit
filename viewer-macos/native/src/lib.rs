@@ -334,45 +334,6 @@ pub unsafe extern "C" fn jz_office_free_bytes(ptr: *mut u8, len: usize) {
     }
 }
 
-#[cfg(feature = "annotations")]
-fn parse_sidecar(sidecar_json: &str) -> Result<jz_office_core::AnnotationSidecar, String> {
-    jz_office_core::AnnotationSidecar::from_json(sidecar_json).map_err(|e| e.to_string())
-}
-
-#[cfg(feature = "annotations")]
-fn sidecar_to_json(sidecar: &jz_office_core::AnnotationSidecar) -> Result<String, String> {
-    sidecar.to_json().map_err(|e| e.to_string())
-}
-
-#[cfg(feature = "annotations")]
-fn capture_anchor_json(
-    doc_path: &str,
-    locator_json: &str,
-    start_char: u32,
-    end_char: u32,
-    format: &str,
-) -> Result<String, String> {
-    use jz_office_core::{Anchor, DocxAnchor, PptxAnchor, StructuredLocator, XlsxAnchor};
-    let locator: StructuredLocator =
-        serde_json::from_str(locator_json).map_err(|e| e.to_string())?;
-    let document = jz_office_core::parse_path(Path::new(doc_path)).map_err(|e| e.to_string())?;
-    let anchor = match format {
-        "docx" => Anchor::Docx(
-            DocxAnchor::capture(&document, &locator, start_char, end_char)
-                .map_err(|e| e.to_string())?,
-        ),
-        "xlsx" => Anchor::Xlsx(
-            XlsxAnchor::capture(&document, &locator, start_char, end_char)
-                .map_err(|e| e.to_string())?,
-        ),
-        _ => Anchor::Pptx(
-            PptxAnchor::capture(&document, &locator, start_char, end_char)
-                .map_err(|e| e.to_string())?,
-        ),
-    };
-    serde_json::to_string(&anchor).map_err(|e| e.to_string())
-}
-
 /// 读取批注 sidecar 文件并返回其 JSON；文件不存在时返回一份空 sidecar 的
 /// JSON（首次打开尚无批注的文档是常态，不报错）。既有文件内容损坏或
 /// 版本过高时按 core 校验结果返回错误。
@@ -389,14 +350,8 @@ pub unsafe extern "C" fn jz_office_annotation_sidecar_load(
         let path_str = unsafe { c_str_to_string(sidecar_path_utf8)? };
         #[cfg(feature = "annotations")]
         {
-            use std::io::ErrorKind;
-            match jz_office_core::AnnotationSidecar::load_path(Path::new(&path_str)) {
-                Ok(sidecar) => sidecar_to_json(&sidecar),
-                Err(jz_office_core::Error::Io(err)) if err.kind() == ErrorKind::NotFound => {
-                    sidecar_to_json(&jz_office_core::AnnotationSidecar::new(None))
-                }
-                Err(err) => Err(err.to_string()),
-            }
+            jz_office_core::annotation_sidecar_load_to_json(Path::new(&path_str))
+                .map_err(|e| e.to_string())
         }
         #[cfg(not(feature = "annotations"))]
         {
@@ -423,11 +378,9 @@ pub unsafe extern "C" fn jz_office_annotation_sidecar_save(
         let json_str = unsafe { c_str_to_string(sidecar_json_utf8)? };
         #[cfg(feature = "annotations")]
         {
-            let sidecar = parse_sidecar(&json_str)?;
-            sidecar
-                .save_path(Path::new(&path_str))
-                .map_err(|e| e.to_string())?;
-            Ok("true".to_owned())
+            jz_office_core::annotation_sidecar_save_from_json(Path::new(&path_str), &json_str)
+                .map(|()| "true".to_owned())
+                .map_err(|e| e.to_string())
         }
         #[cfg(not(feature = "annotations"))]
         {
@@ -456,7 +409,13 @@ pub unsafe extern "C" fn jz_office_annotation_capture_docx(
         let locator_str = unsafe { c_str_to_string(locator_json_utf8)? };
         #[cfg(feature = "annotations")]
         {
-            capture_anchor_json(&path_str, &locator_str, start_char, end_char, "docx")
+            jz_office_core::annotation_capture_docx_to_json(
+                Path::new(&path_str),
+                &locator_str,
+                start_char,
+                end_char,
+            )
+            .map_err(|e| e.to_string())
         }
         #[cfg(not(feature = "annotations"))]
         {
@@ -485,7 +444,13 @@ pub unsafe extern "C" fn jz_office_annotation_capture_xlsx(
         let locator_str = unsafe { c_str_to_string(locator_json_utf8)? };
         #[cfg(feature = "annotations")]
         {
-            capture_anchor_json(&path_str, &locator_str, start_char, end_char, "xlsx")
+            jz_office_core::annotation_capture_xlsx_to_json(
+                Path::new(&path_str),
+                &locator_str,
+                start_char,
+                end_char,
+            )
+            .map_err(|e| e.to_string())
         }
         #[cfg(not(feature = "annotations"))]
         {
@@ -514,7 +479,13 @@ pub unsafe extern "C" fn jz_office_annotation_capture_pptx(
         let locator_str = unsafe { c_str_to_string(locator_json_utf8)? };
         #[cfg(feature = "annotations")]
         {
-            capture_anchor_json(&path_str, &locator_str, start_char, end_char, "pptx")
+            jz_office_core::annotation_capture_pptx_to_json(
+                Path::new(&path_str),
+                &locator_str,
+                start_char,
+                end_char,
+            )
+            .map_err(|e| e.to_string())
         }
         #[cfg(not(feature = "annotations"))]
         {
@@ -546,11 +517,8 @@ pub unsafe extern "C" fn jz_office_annotation_pdf_anchor(
         let quote_str = unsafe { c_str_to_string(quote_utf8)? };
         #[cfg(feature = "annotations")]
         {
-            let rects: Vec<[f32; 4]> =
-                serde_json::from_str(&rects_str).map_err(|e| e.to_string())?;
-            let anchor = jz_office_core::PdfAnchor::new(page_index, rects, &quote_str)
-                .map_err(|e| e.to_string())?;
-            serde_json::to_string(&jz_office_core::Anchor::Pdf(anchor)).map_err(|e| e.to_string())
+            jz_office_core::annotation_pdf_anchor_to_json(page_index, &rects_str, &quote_str)
+                .map_err(|e| e.to_string())
         }
         #[cfg(not(feature = "annotations"))]
         {
@@ -578,11 +546,8 @@ pub unsafe extern "C" fn jz_office_annotation_insert(
         let annotation_str = unsafe { c_str_to_string(annotation_json_utf8)? };
         #[cfg(feature = "annotations")]
         {
-            let mut sidecar = parse_sidecar(&sidecar_str)?;
-            let annotation: jz_office_core::Annotation =
-                serde_json::from_str(&annotation_str).map_err(|e| e.to_string())?;
-            sidecar.insert(annotation).map_err(|e| e.to_string())?;
-            sidecar_to_json(&sidecar)
+            jz_office_core::annotation_insert_json(&sidecar_str, &annotation_str)
+                .map_err(|e| e.to_string())
         }
         #[cfg(not(feature = "annotations"))]
         {
@@ -616,11 +581,13 @@ pub unsafe extern "C" fn jz_office_annotation_update_body(
         let modified_str = unsafe { c_str_to_string(modified_at_utf8)? };
         #[cfg(feature = "annotations")]
         {
-            let mut sidecar = parse_sidecar(&sidecar_str)?;
-            sidecar
-                .update_body(&id_str, &body_str, &modified_str)
-                .map_err(|e| e.to_string())?;
-            sidecar_to_json(&sidecar)
+            jz_office_core::annotation_update_body_json(
+                &sidecar_str,
+                &id_str,
+                &body_str,
+                &modified_str,
+            )
+            .map_err(|e| e.to_string())
         }
         #[cfg(not(feature = "annotations"))]
         {
@@ -650,13 +617,8 @@ pub unsafe extern "C" fn jz_office_annotation_reply(
         let reply_str = unsafe { c_str_to_string(reply_json_utf8)? };
         #[cfg(feature = "annotations")]
         {
-            let mut sidecar = parse_sidecar(&sidecar_str)?;
-            let reply: jz_office_core::Reply =
-                serde_json::from_str(&reply_str).map_err(|e| e.to_string())?;
-            sidecar
-                .reply_to(&id_str, reply)
-                .map_err(|e| e.to_string())?;
-            sidecar_to_json(&sidecar)
+            jz_office_core::annotation_reply_json(&sidecar_str, &id_str, &reply_str)
+                .map_err(|e| e.to_string())
         }
         #[cfg(not(feature = "annotations"))]
         {
@@ -690,16 +652,13 @@ pub unsafe extern "C" fn jz_office_annotation_set_status(
         let modified_str = unsafe { c_str_to_string(modified_at_utf8)? };
         #[cfg(feature = "annotations")]
         {
-            let mut sidecar = parse_sidecar(&sidecar_str)?;
-            match status_str.as_str() {
-                "resolved" => sidecar.resolve(&id_str, &modified_str),
-                "open" => sidecar.reopen(&id_str, &modified_str),
-                other => {
-                    return Err(format!("unknown annotation status: {other}"));
-                }
-            }
-            .map_err(|e| e.to_string())?;
-            sidecar_to_json(&sidecar)
+            jz_office_core::annotation_set_status_json(
+                &sidecar_str,
+                &id_str,
+                &status_str,
+                &modified_str,
+            )
+            .map_err(|e| e.to_string())
         }
         #[cfg(not(feature = "annotations"))]
         {
@@ -729,11 +688,8 @@ pub unsafe extern "C" fn jz_office_annotation_soft_delete(
         let modified_str = unsafe { c_str_to_string(modified_at_utf8)? };
         #[cfg(feature = "annotations")]
         {
-            let mut sidecar = parse_sidecar(&sidecar_str)?;
-            sidecar
-                .soft_delete(&id_str, &modified_str)
-                .map_err(|e| e.to_string())?;
-            sidecar_to_json(&sidecar)
+            jz_office_core::annotation_soft_delete_json(&sidecar_str, &id_str, &modified_str)
+                .map_err(|e| e.to_string())
         }
         #[cfg(not(feature = "annotations"))]
         {
@@ -762,11 +718,8 @@ pub unsafe extern "C" fn jz_office_annotations_relocate(
         let sidecar_str = unsafe { c_str_to_string(sidecar_json_utf8)? };
         #[cfg(feature = "annotations")]
         {
-            let document =
-                jz_office_core::parse_path(Path::new(&path_str)).map_err(|e| e.to_string())?;
-            let sidecar = parse_sidecar(&sidecar_str)?;
-            let results = jz_office_core::relocate_sidecar_annotations(&sidecar, &document);
-            serde_json::to_string(&results).map_err(|e| e.to_string())
+            jz_office_core::annotations_relocate_to_json(Path::new(&path_str), &sidecar_str)
+                .map_err(|e| e.to_string())
         }
         #[cfg(not(feature = "annotations"))]
         {
