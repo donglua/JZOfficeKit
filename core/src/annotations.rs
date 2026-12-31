@@ -1628,6 +1628,160 @@ impl AnnotationSidecar {
     }
 }
 
+fn capture_anchor_json(
+    doc_path: &Path,
+    locator_json: &str,
+    start_char: u32,
+    end_char: u32,
+    format: &str,
+) -> Result<String> {
+    let locator: StructuredLocator = serde_json::from_str(locator_json)?;
+    let document = crate::parse_path(doc_path)?;
+    let anchor = match format {
+        "docx" => Anchor::Docx(DocxAnchor::capture(
+            &document, &locator, start_char, end_char,
+        )?),
+        "xlsx" => Anchor::Xlsx(XlsxAnchor::capture(
+            &document, &locator, start_char, end_char,
+        )?),
+        "pptx" => Anchor::Pptx(PptxAnchor::capture(
+            &document, &locator, start_char, end_char,
+        )?),
+        other => {
+            return Err(Error::InvalidAnnotation(format!(
+                "unsupported anchor format: {other}"
+            )));
+        }
+    };
+    Ok(serde_json::to_string(&anchor)?)
+}
+
+/// 读取批注 sidecar 文件并返回其 JSON；文件不存在时返回空 sidecar JSON，
+/// 文件损坏或 schema 版本高于当前支持版本时返回错误。
+pub fn annotation_sidecar_load_to_json(sidecar_path: &Path) -> Result<String> {
+    match AnnotationSidecar::load_path(sidecar_path) {
+        Ok(sidecar) => sidecar.to_json(),
+        Err(Error::Io(err)) if err.kind() == std::io::ErrorKind::NotFound => {
+            AnnotationSidecar::new(None).to_json()
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// 校验 sidecar JSON 后原子写回指定路径。
+pub fn annotation_sidecar_save_from_json(sidecar_path: &Path, sidecar_json: &str) -> Result<()> {
+    let sidecar = AnnotationSidecar::from_json(sidecar_json)?;
+    sidecar.save_path(sidecar_path)
+}
+
+/// 在 DOCX 文档上按结构化定位捕获批注锚点并返回 JSON。
+pub fn annotation_capture_docx_to_json(
+    doc_path: &Path,
+    locator_json: &str,
+    start_char: u32,
+    end_char: u32,
+) -> Result<String> {
+    capture_anchor_json(doc_path, locator_json, start_char, end_char, "docx")
+}
+
+/// 在 XLSX 文档上按结构化定位捕获批注锚点并返回 JSON。
+pub fn annotation_capture_xlsx_to_json(
+    doc_path: &Path,
+    locator_json: &str,
+    start_char: u32,
+    end_char: u32,
+) -> Result<String> {
+    capture_anchor_json(doc_path, locator_json, start_char, end_char, "xlsx")
+}
+
+/// 在 PPTX 文档上按结构化定位捕获批注锚点并返回 JSON。
+pub fn annotation_capture_pptx_to_json(
+    doc_path: &Path,
+    locator_json: &str,
+    start_char: u32,
+    end_char: u32,
+) -> Result<String> {
+    capture_anchor_json(doc_path, locator_json, start_char, end_char, "pptx")
+}
+
+/// 构造并校验 PDF 几何锚点并返回 JSON；不解析任何文档。
+pub fn annotation_pdf_anchor_to_json(
+    page_index: u32,
+    rects_json: &str,
+    quote: &str,
+) -> Result<String> {
+    let rects: Vec<[f32; 4]> = serde_json::from_str(rects_json)?;
+    let anchor = PdfAnchor::new(page_index, rects, quote)?;
+    Ok(serde_json::to_string(&Anchor::Pdf(anchor))?)
+}
+
+/// 向 sidecar JSON 插入一条批注并返回更新后的完整 sidecar JSON。
+pub fn annotation_insert_json(sidecar_json: &str, annotation_json: &str) -> Result<String> {
+    let mut sidecar = AnnotationSidecar::from_json(sidecar_json)?;
+    let annotation: Annotation = serde_json::from_str(annotation_json)?;
+    sidecar.insert(annotation)?;
+    sidecar.to_json()
+}
+
+/// 更新指定批注的正文与修改时间并返回更新后的完整 sidecar JSON。
+pub fn annotation_update_body_json(
+    sidecar_json: &str,
+    id: &str,
+    body: &str,
+    modified_at: &str,
+) -> Result<String> {
+    let mut sidecar = AnnotationSidecar::from_json(sidecar_json)?;
+    sidecar.update_body(id, body, modified_at)?;
+    sidecar.to_json()
+}
+
+/// 向指定批注追加一条回复并返回更新后的完整 sidecar JSON。
+pub fn annotation_reply_json(sidecar_json: &str, id: &str, reply_json: &str) -> Result<String> {
+    let mut sidecar = AnnotationSidecar::from_json(sidecar_json)?;
+    let reply: Reply = serde_json::from_str(reply_json)?;
+    sidecar.reply_to(id, reply)?;
+    sidecar.to_json()
+}
+
+/// 设置批注状态（仅接受 `"resolved"` 与 `"open"`）并返回更新后的完整 sidecar JSON。
+pub fn annotation_set_status_json(
+    sidecar_json: &str,
+    id: &str,
+    status: &str,
+    modified_at: &str,
+) -> Result<String> {
+    let mut sidecar = AnnotationSidecar::from_json(sidecar_json)?;
+    match status {
+        "resolved" => sidecar.resolve(id, modified_at)?,
+        "open" => sidecar.reopen(id, modified_at)?,
+        other => {
+            return Err(Error::InvalidAnnotation(format!(
+                "unknown annotation status: {other}"
+            )));
+        }
+    }
+    sidecar.to_json()
+}
+
+/// 软删指定批注（重复软删为无操作）并返回更新后的完整 sidecar JSON。
+pub fn annotation_soft_delete_json(
+    sidecar_json: &str,
+    id: &str,
+    modified_at: &str,
+) -> Result<String> {
+    let mut sidecar = AnnotationSidecar::from_json(sidecar_json)?;
+    sidecar.soft_delete(id, modified_at)?;
+    sidecar.to_json()
+}
+
+/// 对 sidecar 内全部批注执行批量重定位（文档只解析一次）并返回结果数组 JSON。
+pub fn annotations_relocate_to_json(doc_path: &Path, sidecar_json: &str) -> Result<String> {
+    let document = crate::parse_path(doc_path)?;
+    let sidecar = AnnotationSidecar::from_json(sidecar_json)?;
+    let results = relocate_sidecar_annotations(&sidecar, &document);
+    Ok(serde_json::to_string(&results)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

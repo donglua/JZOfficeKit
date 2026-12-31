@@ -34,12 +34,17 @@ mod zip_directory;
 
 #[cfg(feature = "annotations")]
 pub use annotations::{
-    relocate_docx_anchor, relocate_pptx_anchor, relocate_sidecar_annotations, relocate_xlsx_anchor,
-    Anchor, AnchorRegion, AnchorRelocation, Annotation, AnnotationFilter, AnnotationKind,
-    AnnotationSidecar, AnnotationStatus, DocxAnchor, LocatorExtension, PdfAnchor, PptxAnchor,
-    Relocation, RelocationStatus, Reply, SidecarRelocation, StructuredLocator, XlsxAnchor,
-    MAX_PDF_QUOTE_CHARS, MAX_RELOCATION_CANDIDATES, PDF_COORD_ORIGIN, PDF_COORD_SPACE,
-    PDF_COORD_UNIT, SIDECAR_SCHEMA_VERSION,
+    annotation_capture_docx_to_json, annotation_capture_pptx_to_json,
+    annotation_capture_xlsx_to_json, annotation_insert_json, annotation_pdf_anchor_to_json,
+    annotation_reply_json, annotation_set_status_json, annotation_sidecar_load_to_json,
+    annotation_sidecar_save_from_json, annotation_soft_delete_json, annotation_update_body_json,
+    annotations_relocate_to_json, relocate_docx_anchor, relocate_pptx_anchor,
+    relocate_sidecar_annotations, relocate_xlsx_anchor, Anchor, AnchorRegion, AnchorRelocation,
+    Annotation, AnnotationFilter, AnnotationKind, AnnotationSidecar, AnnotationStatus, DocxAnchor,
+    LocatorExtension, PdfAnchor, PptxAnchor, Relocation, RelocationStatus, Reply,
+    SidecarRelocation, StructuredLocator, XlsxAnchor, MAX_PDF_QUOTE_CHARS,
+    MAX_RELOCATION_CANDIDATES, PDF_COORD_ORIGIN, PDF_COORD_SPACE, PDF_COORD_UNIT,
+    SIDECAR_SCHEMA_VERSION,
 };
 pub use limits::{LimitError, LimitKind, ParseLimits};
 pub use package::Package;
