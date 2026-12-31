@@ -55,6 +55,19 @@ jobs:
           for feat in docx xlsx pptx; do
             cargo test -p jz-office-core --test feature_flags --no-default-features --features "$feat" --locked
           done
+          cargo clippy -p jz-office-android --features annotations --locked -- -D warnings
+          cargo clippy -p jz-office-ohos --features annotations --locked -- -D warnings
+
+      - name: Run annotation wrapper checks
+        shell: bash
+        run: |
+          classes="$RUNNER_TEMP/annotation-checks"
+          mkdir -p "$classes"
+          javac --release 11 -Xlint:all -Werror -d "$classes" \
+            viewer/src/main/java/cn/jingzhuan/lib/office/NativeCore.java \
+            viewer/src/main/java/cn/jingzhuan/lib/office/OfficeAnnotations.java \
+            scripts/tests/OfficeAnnotationsChecks.java
+          java -cp "$classes" cn.jingzhuan.lib.office.OfficeAnnotationsChecks
 
       - name: Run online and cache checks
         shell: bash
