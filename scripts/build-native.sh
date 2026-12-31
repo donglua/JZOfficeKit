@@ -26,6 +26,9 @@ export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="$toolchain/armv7a-linux-andr
 export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384"
 installed_targets="$(rustup target list --installed)"
 cargo_args=(build --locked --release -p jz-office-android)
+if [[ "${OFFICE_ANNOTATIONS:-0}" == "1" ]]; then
+    cargo_args+=(--features annotations)
+fi
 if [[ "${OFFICE_OFFLINE:-false}" == true ]]; then
     cargo_args+=(--offline)
 fi
