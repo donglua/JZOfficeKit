@@ -6,13 +6,15 @@ public enum OfficeError: LocalizedError, Sendable {
     case partReadFailed(String)
     case invalidArguments(String)
     case renderFailed(String)
+    case annotationFailed(String)
 
     public var errorDescription: String? {
         switch self {
         case .parseFailed(let msg),
              .partReadFailed(let msg),
              .invalidArguments(let msg),
-             .renderFailed(let msg):
+             .renderFailed(let msg),
+             .annotationFailed(let msg):
             return msg
         }
     }
