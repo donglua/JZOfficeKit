@@ -1,4 +1,5 @@
 export { NativeCore } from './src/main/ets/core/NativeCore';
+export { OfficeAnnotations } from './src/main/ets/core/OfficeAnnotations';
 export { readOfficeMetadata, OfficeMetadataInfo } from './src/main/ets/core/OfficeMetadata';
 export * from './src/main/ets/core/OfficeModel';
 export {

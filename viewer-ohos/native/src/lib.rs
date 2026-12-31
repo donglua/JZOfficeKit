@@ -356,3 +356,156 @@ pub fn evict_cache(path: String) -> Result<()> {
         )),
     }
 }
+
+#[cfg(not(feature = "annotations"))]
+const ANNOTATIONS_DISABLED: &str = "Annotations are disabled in this build";
+
+#[cfg(feature = "annotations")]
+fn parse_u32_arg(raw: &str, name: &str) -> std::result::Result<u32, String> {
+    raw.parse::<u32>()
+        .map_err(|_| format!("invalid unsigned integer for {name}: {raw}"))
+}
+
+#[cfg(feature = "annotations")]
+fn expect_args<'a>(
+    args: &'a [String],
+    expected: usize,
+    op: &str,
+) -> std::result::Result<&'a [String], String> {
+    if args.len() != expected {
+        return Err(format!(
+            "annotation op '{op}' expects {expected} args, got {}",
+            args.len()
+        ));
+    }
+    Ok(args)
+}
+
+#[cfg(feature = "annotations")]
+fn run_capture<E, F>(args: &[String], op: &str, f: F) -> std::result::Result<String, String>
+where
+    E: std::fmt::Display,
+    F: FnOnce(&Path, &str, u32, u32) -> std::result::Result<String, E>,
+{
+    let a = expect_args(args, 4, op)?;
+    let start = parse_u32_arg(&a[2], "startChar")?;
+    let end = parse_u32_arg(&a[3], "endChar")?;
+    f(Path::new(&a[0]), &a[1], start, end).map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "annotations")]
+fn dispatch_annotation_op(op: &str, args: &[String]) -> Result<String> {
+    let outcome = catch_unwind(AssertUnwindSafe(
+        || -> std::result::Result<String, String> {
+            match op {
+                "sidecar_load" => {
+                    let a = expect_args(args, 1, op)?;
+                    jz_office_core::annotation_sidecar_load_to_json(Path::new(&a[0]))
+                        .map_err(|e| e.to_string())
+                }
+                "sidecar_save" => {
+                    let a = expect_args(args, 2, op)?;
+                    jz_office_core::annotation_sidecar_save_from_json(Path::new(&a[0]), &a[1])
+                        .map(|()| "true".to_owned())
+                        .map_err(|e| e.to_string())
+                }
+                "capture_docx" => {
+                    run_capture(args, op, jz_office_core::annotation_capture_docx_to_json)
+                }
+                "capture_xlsx" => {
+                    run_capture(args, op, jz_office_core::annotation_capture_xlsx_to_json)
+                }
+                "capture_pptx" => {
+                    run_capture(args, op, jz_office_core::annotation_capture_pptx_to_json)
+                }
+                "pdf_anchor" => {
+                    let a = expect_args(args, 3, op)?;
+                    let page = parse_u32_arg(&a[0], "pageIndex")?;
+                    jz_office_core::annotation_pdf_anchor_to_json(page, &a[1], &a[2])
+                        .map_err(|e| e.to_string())
+                }
+                "insert" => {
+                    let a = expect_args(args, 2, op)?;
+                    jz_office_core::annotation_insert_json(&a[0], &a[1]).map_err(|e| e.to_string())
+                }
+                "update_body" => {
+                    let a = expect_args(args, 4, op)?;
+                    jz_office_core::annotation_update_body_json(&a[0], &a[1], &a[2], &a[3])
+                        .map_err(|e| e.to_string())
+                }
+                "reply" => {
+                    let a = expect_args(args, 3, op)?;
+                    jz_office_core::annotation_reply_json(&a[0], &a[1], &a[2])
+                        .map_err(|e| e.to_string())
+                }
+                "set_status" => {
+                    let a = expect_args(args, 4, op)?;
+                    jz_office_core::annotation_set_status_json(&a[0], &a[1], &a[2], &a[3])
+                        .map_err(|e| e.to_string())
+                }
+                "soft_delete" => {
+                    let a = expect_args(args, 3, op)?;
+                    jz_office_core::annotation_soft_delete_json(&a[0], &a[1], &a[2])
+                        .map_err(|e| e.to_string())
+                }
+                "relocate" => {
+                    let a = expect_args(args, 2, op)?;
+                    jz_office_core::annotations_relocate_to_json(Path::new(&a[0]), &a[1])
+                        .map_err(|e| e.to_string())
+                }
+                other => Err(format!("unknown annotation op: {other}")),
+            }
+        },
+    ));
+    match outcome {
+        Ok(Ok(json)) => Ok(json),
+        Ok(Err(error)) => Err(Error::from_reason(error)),
+        Err(_) => Err(Error::from_reason("Annotation call failed".to_owned())),
+    }
+}
+
+#[cfg(not(feature = "annotations"))]
+fn dispatch_annotation_op(_op: &str, _args: &[String]) -> Result<String> {
+    Err(Error::from_reason(ANNOTATIONS_DISABLED.to_owned()))
+}
+
+/// 当前原生库是否启用批注特性（默认构建为 false）。
+#[napi]
+pub fn annotations_supported() -> bool {
+    cfg!(feature = "annotations")
+}
+
+/// 同步批注分发入口（未启用 annotations 时直接返回禁用错误）。
+#[napi]
+pub fn annotation_call(op: String, args: Vec<String>) -> Result<String> {
+    dispatch_annotation_op(&op, &args)
+}
+
+pub struct AnnotationCallTask {
+    op: String,
+    args: Vec<String>,
+}
+
+#[napi]
+impl Task for AnnotationCallTask {
+    type Output = String;
+    type JsValue = String;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        dispatch_annotation_op(&self.op, &self.args)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// 异步批注分发入口（通过 libuv Worker 线程池执行）。
+#[napi]
+pub fn annotation_call_async(
+    op: String,
+    args: Vec<String>,
+    abort_signal: Option<AbortSignal>,
+) -> AsyncTask<AnnotationCallTask> {
+    AsyncTask::with_optional_signal(AnnotationCallTask { op, args }, abort_signal)
+}

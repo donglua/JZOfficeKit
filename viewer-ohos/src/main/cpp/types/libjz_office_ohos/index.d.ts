@@ -81,3 +81,12 @@ export declare function search(path: string, query: string): string
 /** 异步全文检索接口（使用鸿蒙底层 libuv Worker 线程池，不阻塞 ArkUI 主线程） */
 export declare function searchAsync(path: string, query: string, abortSignal?: AbortSignal | undefined | null): Promise<string>
 
+/** 当前原生库是否启用批注特性（默认构建为 false） */
+export declare function annotationsSupported(): boolean
+
+/** 同步批注分发入口（未启用 annotations 时直接抛出禁用错误） */
+export declare function annotationCall(op: string, args: Array<string>): string
+
+/** 异步批注分发入口（通过 libuv Worker 线程池执行） */
+export declare function annotationCallAsync(op: string, args: Array<string>, abortSignal?: AbortSignal | undefined | null): Promise<string>
+
