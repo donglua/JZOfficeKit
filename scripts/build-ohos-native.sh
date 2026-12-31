@@ -16,12 +16,12 @@ ARCH_ARGS=(-a arm64 -a x64)
 if [[ "${OHOS_BUILD_ARM32:-0}" == "1" ]]; then
     ARCH_ARGS+=(-a arm)
 fi
-# 通过 OHOS_ANNOTATIONS=1 可按需透传 --features annotations（默认关闭）
-EXTRA_CARGO_ARGS=()
+# 通过 OHOS_ANNOTATIONS=1 可按需透传 --features annotations（默认关闭；避免 bash 3.2 set -u 下空数组展开报错）
 if [[ "${OHOS_ANNOTATIONS:-0}" == "1" ]]; then
-    EXTRA_CARGO_ARGS+=(-- --features annotations)
+    ohrs build --release "${ARCH_ARGS[@]}" -- --features annotations
+else
+    ohrs build --release "${ARCH_ARGS[@]}"
 fi
-ohrs build --release "${ARCH_ARGS[@]}" "${EXTRA_CARGO_ARGS[@]}"
 
 sync_so() {
     local abi="$1"
