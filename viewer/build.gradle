@@ -51,13 +51,16 @@ def generateTestFixtures = tasks.register('generateTestFixtures', GenerateOffice
 androidComponents.onVariants(androidComponents.selector().all()) { variant ->
     variant.androidTest?.sources?.assets?.addGeneratedSourceDirectory(generateTestFixtures) { it.outputDirectory }
 }
+def officeAnnotations = System.getenv('OFFICE_ANNOTATIONS') ?: '0'
 tasks.register('buildNative', Exec) {
     inputs.files(rootProject.fileTree('core') { exclude 'target/**' }, rootProject.fileTree('viewer/native'), rootProject.file('Cargo.toml'), rootProject.file('Cargo.lock'), rootProject.file('scripts/build-native.sh'))
     inputs.property('abis', officeAbis)
+    inputs.property('annotations', officeAnnotations)
     outputs.dir(nativeOutput)
     workingDir rootProject.projectDir
     environment 'ANDROID_NDK_HOME', androidComponents.sdkComponents.ndkDirectory.get().asFile.absolutePath
     environment 'OFFICE_OFFLINE', gradle.startParameter.offline.toString()
+    environment 'OFFICE_ANNOTATIONS', officeAnnotations
     if (cargoHomeBin.exists()) {
         environment 'PATH', "${cargoHomeBin.absolutePath}:${System.getenv('PATH') ?: ''}"
     }
