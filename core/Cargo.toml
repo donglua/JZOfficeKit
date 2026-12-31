@@ -30,3 +30,15 @@ roxmltree = { version = "=0.20.0", default-features = false, features = ["std", 
 
 [lints]
 workspace = true
+
+[[test]]
+name = "annotations"
+required-features = ["annotations"]
+
+[[test]]
+name = "annotations_bridge"
+required-features = ["annotations"]
+
+[[test]]
+name = "annotations_formats"
+required-features = ["annotations"]
